@@ -1,0 +1,280 @@
+package kernel
+
+// IsDefEq decides whether t and s are definitionally equal.
+func (tc *TypeChecker) IsDefEq(t, s Expr) bool {
+	if r, ok := tc.quickIsDefEq(t, s); ok {
+		return r
+	}
+	key := [2]Expr{t, s}
+	if tc.eqvCache[key] {
+		return true
+	}
+	r := tc.isDefEqCore(t, s)
+	if r {
+		tc.eqvCache[key] = true
+	}
+	return r
+}
+
+// quickIsDefEq handles cases that need no reduction. ok=false means undecided.
+func (tc *TypeChecker) quickIsDefEq(t, s Expr) (r, ok bool) {
+	if t == s {
+		return true, true
+	}
+	switch t := t.(type) {
+	case *Sort:
+		if s, isSort := s.(*Sort); isSort {
+			return LevelEquiv(t.Level, s.Level), true
+		}
+	case *Lam:
+		if _, isLam := s.(*Lam); isLam {
+			return tc.isDefEqBinders(t, s), true
+		}
+	case *Pi:
+		if _, isPi := s.(*Pi); isPi {
+			return tc.isDefEqBinders(t, s), true
+		}
+	case *NatLit:
+		if s, isLit := s.(*NatLit); isLit {
+			return t.Val.Cmp(s.Val) == 0, true
+		}
+	case *StrLit:
+		if s, isLit := s.(*StrLit); isLit {
+			return t.Val == s.Val, true
+		}
+	}
+	return false, false
+}
+
+// isDefEqBinders compares two lambdas (or two Pis) binder by binder.
+func (tc *TypeChecker) isDefEqBinders(t, s Expr) bool {
+	for {
+		var tTy, tBody, sTy, sBody Expr
+		var name Name
+		switch tb := t.(type) {
+		case *Lam:
+			sb, ok := s.(*Lam)
+			if !ok {
+				return tc.IsDefEq(t, s)
+			}
+			name, tTy, tBody, sTy, sBody = tb.Name, tb.Type, tb.Body, sb.Type, sb.Body
+		case *Pi:
+			sb, ok := s.(*Pi)
+			if !ok {
+				return tc.IsDefEq(t, s)
+			}
+			name, tTy, tBody, sTy, sBody = tb.Name, tb.Type, tb.Body, sb.Type, sb.Body
+		default:
+			return tc.IsDefEq(t, s)
+		}
+		if !tc.IsDefEq(tTy, sTy) {
+			return false
+		}
+		fv := tc.newFVar(name, tTy, BinderDefault)
+		t, s = Instantiate(tBody, fv), Instantiate(sBody, fv)
+	}
+}
+
+func (tc *TypeChecker) isDefEqCore(t, s Expr) bool {
+	t, s = tc.whnfCore(t), tc.whnfCore(s)
+	if r, ok := tc.quickIsDefEq(t, s); ok {
+		return r
+	}
+
+	// Proof irrelevance: any two proofs of the same proposition are equal.
+	if r, ok := tc.isDefEqProofIrrel(t, s); ok {
+		return r
+	}
+
+	if r, ok := tc.isDefEqNat(t, s); ok {
+		return r
+	}
+	t, s, r, ok := tc.lazyDeltaReduction(t, s)
+	if ok {
+		return r
+	}
+	if r, ok := tc.isDefEqNat(t, s); ok {
+		return r
+	}
+
+	switch t := t.(type) {
+	case *Const:
+		if s, ok := s.(*Const); ok && t.Name == s.Name && levelsEqual(t.Levels, s.Levels) {
+			return true
+		}
+	case *FVar:
+		if s, ok := s.(*FVar); ok && t.ID == s.ID {
+			return true
+		}
+	case *Proj:
+		if s, ok := s.(*Proj); ok && t.Idx == s.Idx && tc.IsDefEq(t.Struct, s.Struct) {
+			return true
+		}
+	}
+
+	return tc.isDefEqApp(t, s) ||
+		tc.tryEtaExpansion(t, s) || tc.tryEtaExpansion(s, t) ||
+		tc.tryEtaStruct(t, s) || tc.tryEtaStruct(s, t) ||
+		tc.isDefEqUnitLike(t, s)
+}
+
+func (tc *TypeChecker) isDefEqProofIrrel(t, s Expr) (r, ok bool) {
+	tt := tc.inferType(t)
+	if !tc.isProp(tt) {
+		return false, false
+	}
+	return tc.IsDefEq(tt, tc.inferType(s)), true
+}
+
+// lazyDeltaReduction unfolds definitions step by step, always unfolding the
+// side with the greater definitional height first, until the two sides are
+// decided equal or neither can be unfolded further.
+func (tc *TypeChecker) lazyDeltaReduction(t, s Expr) (Expr, Expr, bool, bool) {
+	for {
+		if v, ok := tc.reduceNat(t); ok {
+			return t, s, tc.IsDefEq(v, s), true
+		}
+		if v, ok := tc.reduceNat(s); ok {
+			return t, s, tc.IsDefEq(t, v), true
+		}
+		dt, ds := tc.deltaInfo(t), tc.deltaInfo(s)
+		switch {
+		case dt == nil && ds == nil:
+			return t, s, false, false
+		case ds == nil || (dt != nil && dt.Hints.rank() > ds.Hints.rank()):
+			t = tc.unfold(t)
+		case dt == nil || ds.Hints.rank() > dt.Hints.rank():
+			s = tc.unfold(s)
+		default:
+			// Same height. If it is the same definition, try the arguments first.
+			if dt == ds {
+				tc1, targs := appHeadConst(t)
+				sc1, sargs := appHeadConst(s)
+				if levelsEqual(tc1.Levels, sc1.Levels) && tc.isDefEqArgs(targs, sargs) {
+					return t, s, true, true
+				}
+			}
+			t, s = tc.unfold(t), tc.unfold(s)
+		}
+		if r, ok := tc.quickIsDefEq(t, s); ok {
+			return t, s, r, true
+		}
+	}
+}
+
+func (tc *TypeChecker) unfold(e Expr) Expr {
+	v, _ := tc.unfoldDefinition(e)
+	return tc.whnfCore(v)
+}
+
+func (tc *TypeChecker) isDefEqArgs(as, bs []Expr) bool {
+	if len(as) != len(bs) {
+		return false
+	}
+	for i := range as {
+		if !tc.IsDefEq(as[i], bs[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func (tc *TypeChecker) isDefEqApp(t, s Expr) bool {
+	if _, ok := t.(*App); !ok {
+		return false
+	}
+	if _, ok := s.(*App); !ok {
+		return false
+	}
+	tf, targs := getAppArgs(t)
+	sf, sargs := getAppArgs(s)
+	return len(targs) == len(sargs) && tc.IsDefEq(tf, sf) && tc.isDefEqArgs(targs, sargs)
+}
+
+// tryEtaExpansion: (fun x => b) =?= s  becomes  (fun x => b) =?= (fun x => s x).
+func (tc *TypeChecker) tryEtaExpansion(t, s Expr) bool {
+	lam, ok := t.(*Lam)
+	if !ok {
+		return false
+	}
+	if _, ok := s.(*Lam); ok {
+		return false
+	}
+	pi, ok := tc.whnf(tc.inferType(s)).(*Pi)
+	if !ok {
+		return false
+	}
+	return tc.IsDefEq(lam, NewLam(pi.Name, pi.Type, NewApp(s, NewBVar(0)), pi.Info))
+}
+
+// tryEtaStruct: s =?= C params f1 ... fn  becomes  s.i =?= fi for each field.
+func (tc *TypeChecker) tryEtaStruct(t, s Expr) bool {
+	c, args := appHeadConst(s)
+	if c == nil {
+		return false
+	}
+	info, ok := tc.env.Get(c.Name)
+	if !ok || info.Kind != KindConstructor {
+		return false
+	}
+	ind, _ := tc.env.structureLike(info.Ctor.Inductive)
+	if ind == nil || len(args) != info.Ctor.NumParams+info.Ctor.NumFields {
+		return false
+	}
+	if !tc.IsDefEq(tc.inferType(t), tc.inferType(s)) {
+		return false
+	}
+	for i := 0; i < info.Ctor.NumFields; i++ {
+		if !tc.IsDefEq(NewProj(ind.Name, i, t), args[info.Ctor.NumParams+i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// isDefEqUnitLike: all values of a structure with no fields are equal.
+func (tc *TypeChecker) isDefEqUnitLike(t, s Expr) bool {
+	tt := tc.whnf(tc.inferType(t))
+	head, _ := appHeadConst(tt)
+	if head == nil {
+		return false
+	}
+	_, ctor := tc.env.structureLike(head.Name)
+	if ctor == nil || ctor.Ctor.NumFields != 0 {
+		return false
+	}
+	return tc.IsDefEq(tt, tc.inferType(s))
+}
+
+// isDefEqNat relates literals to Nat.zero / Nat.succ: 0 =?= Nat.zero and
+// n+1 =?= Nat.succ m (as n =?= m).
+func (tc *TypeChecker) isDefEqNat(t, s Expr) (r, ok bool) {
+	if pt, ps := natPred(t), natPred(s); pt != nil && ps != nil {
+		return tc.IsDefEq(pt, ps), true
+	}
+	if isNatZero(t) && isNatZero(s) {
+		return true, true
+	}
+	return false, false
+}
+
+// natPred returns n for a literal n+1 or for `Nat.succ n`.
+func natPred(e Expr) Expr {
+	if n, ok := e.(*NatLit); ok && n.Val.Sign() > 0 {
+		return natLitToCtor(n).(*App).Arg
+	}
+	if a, ok := e.(*App); ok {
+		if c, ok := a.Fn.(*Const); ok && c.Name == "Nat.succ" {
+			return a.Arg
+		}
+	}
+	return nil
+}
+
+func isNatZero(e Expr) bool {
+	if n, ok := e.(*NatLit); ok {
+		return n.Val.Sign() == 0
+	}
+	c, ok := e.(*Const)
+	return ok && c.Name == "Nat.zero"
+}

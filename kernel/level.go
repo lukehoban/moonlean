@@ -1,0 +1,253 @@
+package kernel
+
+import "fmt"
+
+// Level is a universe level: 0 | succ l | max l1 l2 | imax l1 l2 | u
+type Level interface{ isLevel() }
+
+type LevelZero struct{}
+type LevelSucc struct{ Of Level }
+type LevelMax struct{ L, R Level }
+type LevelIMax struct{ L, R Level }
+type LevelParam struct{ Name Name }
+
+func (*LevelZero) isLevel()  {}
+func (*LevelSucc) isLevel()  {}
+func (*LevelMax) isLevel()   {}
+func (*LevelIMax) isLevel()  {}
+func (*LevelParam) isLevel() {}
+
+var Zero Level = &LevelZero{}
+
+func Succ(l Level) Level         { return &LevelSucc{l} }
+func Max(l, r Level) Level       { return &LevelMax{l, r} }
+func IMax(l, r Level) Level      { return &LevelIMax{l, r} }
+func Param(n Name) Level         { return &LevelParam{n} }
+func isZeroLevel(l Level) bool   { _, ok := l.(*LevelZero); return ok }
+func levelHasParam(l Level) bool { return len(levelParamsOf(l)) > 0 }
+
+func LevelString(l Level) string {
+	switch l := l.(type) {
+	case *LevelZero:
+		return "0"
+	case *LevelSucc:
+		n := 1
+		inner := l.Of
+		for s, ok := inner.(*LevelSucc); ok; s, ok = inner.(*LevelSucc) {
+			n++
+			inner = s.Of
+		}
+		if isZeroLevel(inner) {
+			return fmt.Sprint(n)
+		}
+		return fmt.Sprintf("%s+%d", LevelString(inner), n)
+	case *LevelMax:
+		return fmt.Sprintf("(max %s %s)", LevelString(l.L), LevelString(l.R))
+	case *LevelIMax:
+		return fmt.Sprintf("(imax %s %s)", LevelString(l.L), LevelString(l.R))
+	case *LevelParam:
+		return string(l.Name)
+	}
+	panic("unreachable")
+}
+
+// levelParamsOf returns the universe parameters mentioned in l.
+func levelParamsOf(l Level) []Name {
+	switch l := l.(type) {
+	case *LevelSucc:
+		return levelParamsOf(l.Of)
+	case *LevelMax:
+		return append(levelParamsOf(l.L), levelParamsOf(l.R)...)
+	case *LevelIMax:
+		return append(levelParamsOf(l.L), levelParamsOf(l.R)...)
+	case *LevelParam:
+		return []Name{l.Name}
+	}
+	return nil
+}
+
+// LevelEqual is syntactic equality.
+func LevelEqual(a, b Level) bool {
+	switch a := a.(type) {
+	case *LevelZero:
+		_, ok := b.(*LevelZero)
+		return ok
+	case *LevelSucc:
+		b, ok := b.(*LevelSucc)
+		return ok && LevelEqual(a.Of, b.Of)
+	case *LevelMax:
+		b, ok := b.(*LevelMax)
+		return ok && LevelEqual(a.L, b.L) && LevelEqual(a.R, b.R)
+	case *LevelIMax:
+		b, ok := b.(*LevelIMax)
+		return ok && LevelEqual(a.L, b.L) && LevelEqual(a.R, b.R)
+	case *LevelParam:
+		b, ok := b.(*LevelParam)
+		return ok && a.Name == b.Name
+	}
+	return false
+}
+
+func levelsEqual(as, bs []Level) bool {
+	if len(as) != len(bs) {
+		return false
+	}
+	for i := range as {
+		if !LevelEquiv(as[i], bs[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// InstantiateLevel substitutes levels for the parameters names.
+func InstantiateLevel(l Level, names []Name, levels []Level) Level {
+	switch l := l.(type) {
+	case *LevelSucc:
+		return Succ(InstantiateLevel(l.Of, names, levels))
+	case *LevelMax:
+		return Max(InstantiateLevel(l.L, names, levels), InstantiateLevel(l.R, names, levels))
+	case *LevelIMax:
+		return IMax(InstantiateLevel(l.L, names, levels), InstantiateLevel(l.R, names, levels))
+	case *LevelParam:
+		for i, n := range names {
+			if n == l.Name {
+				return levels[i]
+			}
+		}
+	}
+	return l
+}
+
+// isNotZero is a syntactic check that l is never 0.
+func isNotZero(l Level) bool {
+	switch l := l.(type) {
+	case *LevelSucc:
+		return true
+	case *LevelMax:
+		return isNotZero(l.L) || isNotZero(l.R)
+	case *LevelIMax:
+		return isNotZero(l.R)
+	}
+	return false
+}
+
+// simplify removes trivial max/imax nodes.
+func simplify(l Level) Level {
+	switch l := l.(type) {
+	case *LevelSucc:
+		return Succ(simplify(l.Of))
+	case *LevelMax:
+		a, b := simplify(l.L), simplify(l.R)
+		if isZeroLevel(a) {
+			return b
+		}
+		if isZeroLevel(b) {
+			return a
+		}
+		return Max(a, b)
+	case *LevelIMax:
+		a, b := simplify(l.L), simplify(l.R)
+		switch {
+		case isZeroLevel(b):
+			return Zero
+		case isNotZero(b):
+			return simplify(Max(a, b))
+		case isZeroLevel(a):
+			return b
+		}
+		return IMax(a, b)
+	}
+	return l
+}
+
+func substParam(l Level, p Name, v Level) Level {
+	return InstantiateLevel(l, []Name{p}, []Level{v})
+}
+
+// zeroDeciders returns the parameters that decide whether l is zero.
+func zeroDeciders(l Level) []Name {
+	switch l := l.(type) {
+	case *LevelParam:
+		return []Name{l.Name}
+	case *LevelMax:
+		return append(zeroDeciders(l.L), zeroDeciders(l.R)...)
+	case *LevelIMax:
+		return zeroDeciders(l.R)
+	}
+	return nil
+}
+
+func findIMax(l Level) *LevelIMax {
+	switch l := l.(type) {
+	case *LevelSucc:
+		return findIMax(l.Of)
+	case *LevelMax:
+		if r := findIMax(l.L); r != nil {
+			return r
+		}
+		return findIMax(l.R)
+	case *LevelIMax:
+		return l
+	}
+	return nil
+}
+
+// levelTerm is `param + offset` (or just `offset` when param is empty).
+type levelTerm struct {
+	param  Name
+	offset int
+}
+
+func flatten(l Level, k int, out []levelTerm) []levelTerm {
+	switch l := l.(type) {
+	case *LevelZero:
+		return append(out, levelTerm{"", k})
+	case *LevelSucc:
+		return flatten(l.Of, k+1, out)
+	case *LevelMax:
+		return flatten(l.R, k, flatten(l.L, k, out))
+	case *LevelParam:
+		return append(out, levelTerm{l.Name, k})
+	}
+	panic("flatten: unexpected imax")
+}
+
+// LevelLeq decides whether a <= b for every assignment of the parameters.
+//
+// imax is eliminated by case-splitting a parameter p into p = 0 and
+// p = succ p. What remains is a max of `param + k` terms, which is easy to
+// compare.
+func LevelLeq(a, b Level) bool {
+	a, b = simplify(a), simplify(b)
+	im := findIMax(a)
+	if im == nil {
+		im = findIMax(b)
+	}
+	if im != nil {
+		p := zeroDeciders(im.R)[0]
+		succP := Succ(Param(p))
+		return LevelLeq(substParam(a, p, Zero), substParam(b, p, Zero)) &&
+			LevelLeq(substParam(a, p, succP), substParam(b, p, succP))
+	}
+	bs := flatten(b, 0, nil)
+	for _, x := range flatten(a, 0, nil) {
+		ok := false
+		for _, y := range bs {
+			if x.param == "" && x.offset <= y.offset {
+				ok = true // y is at least y.offset
+			} else if x.param != "" && x.param == y.param && x.offset <= y.offset {
+				ok = true
+			}
+		}
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// LevelEquiv decides whether a and b are equal under every assignment.
+func LevelEquiv(a, b Level) bool {
+	return LevelEqual(a, b) || (LevelLeq(a, b) && LevelLeq(b, a))
+}
