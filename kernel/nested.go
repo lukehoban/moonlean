@@ -54,6 +54,9 @@ type nestedAux struct {
 	aux    Name
 }
 
+// auxCtor is a constructor of the auxiliary type typ, copied from orig.
+type auxCtor struct{ typ, orig Name }
+
 type nestedElim struct {
 	env      *Environment
 	tc       *TypeChecker // only used to create free variables
@@ -61,7 +64,7 @@ type nestedElim struct {
 	levels   []Level
 	params   []*FVar
 	aux      []nestedAux
-	auxCtors map[Name]Name // constructor of an auxiliary type -> that type
+	auxCtors map[Name]auxCtor
 	nextIdx  int
 }
 
@@ -69,7 +72,7 @@ type nestedElim struct {
 // auxiliary types. Without nested occurrences, the declaration is unchanged.
 func (env *Environment) elimNested(d *mutualDecl) *nestedElim {
 	n := &nestedElim{env: env, tc: NewTypeChecker(env, d.lparams), levels: paramLevels(d.lparams),
-		auxCtors: map[Name]Name{}, nextIdx: 1,
+		auxCtors: map[Name]auxCtor{}, nextIdx: 1,
 		decl: &mutualDecl{lparams: d.lparams, nparams: d.nparams, types: append([]indType(nil), d.types...)}}
 	n.params, _ = n.openParams(d.types[0].typ)
 	// The loop also processes the auxiliary types it appends.
@@ -119,6 +122,9 @@ func (n *nestedElim) nestedInductive(e Expr) *ConstantInfo {
 	if !ok || info.Kind != KindInductive || info.Inductive.NumParams > len(args) {
 		return nil
 	}
+	if len(fn.Levels) != len(info.LevelParams) {
+		fail("invalid nested inductive datatype %s, incorrect number of universe levels", fn.Name)
+	}
 	names := n.decl.names()
 	isNested, looseBVars := false, false
 	for _, a := range args[:info.Inductive.NumParams] {
@@ -148,6 +154,17 @@ func instantiateParams(e Expr, args []Expr) Expr {
 		e = pi.Body
 	}
 	return instantiateRev(e, args)
+}
+
+// replacePrefix replaces the leading name components p of n by r.
+func replacePrefix(n, p, r Name) Name {
+	if n == p {
+		return r
+	}
+	if rest, ok := strings.CutPrefix(string(n), string(p)+"."); ok {
+		return r + "." + Name(rest)
+	}
+	return n
 }
 
 func (n *nestedElim) uniqueName(base Name) Name {
@@ -197,9 +214,11 @@ func (n *nestedElim) replaceIfNested(as []*FVar, e Expr) (Expr, bool) {
 		t := indType{name: auxName, typ: copyType(j)}
 		for _, cName := range j.Inductive.Ctors {
 			c, _ := n.env.Get(cName)
-			auxCtor := auxName + cName[len(jName):]
-			n.auxCtors[auxCtor] = auxName
-			t.ctors = append(t.ctors, ctorDecl{auxCtor, copyType(c)})
+			// A constructor not named J.c keeps its name (as in Lean), and
+			// then clashes with the existing constructor when declared.
+			auxC := replacePrefix(cName, jName, auxName)
+			n.auxCtors[auxC] = auxCtor{auxName, cName}
+			t.ctors = append(t.ctors, ctorDecl{auxC, copyType(c)})
 		}
 		n.decl.types = append(n.decl.types, t)
 	}
@@ -254,12 +273,12 @@ func (n *nestedElim) restoreNested(e Expr, recNames map[Name]Name) Expr {
 				}
 				return mkApps(withAs(nested), restoreAll(restore, args[np:])...), true
 			}
-			if auxI, ok := n.auxCtors[fn.Name]; ok {
+			if c, ok := n.auxCtors[fn.Name]; ok {
 				if len(args) < np {
 					fail("failed to restore nested inductive types, auxiliary constructor is not applied to all parameters")
 				}
-				i, iArgs := appHeadConst(withAs(n.nestedOf(auxI)))
-				ctor := NewConst(i.Name+fn.Name[len(auxI):], i.Levels)
+				i, iArgs := appHeadConst(withAs(n.nestedOf(c.typ)))
+				ctor := NewConst(c.orig, i.Levels)
 				return mkApps(mkApps(ctor, iArgs...), restoreAll(restore, args[np:])...), true
 			}
 			return nil, false
@@ -317,9 +336,8 @@ func (n *nestedElim) restore(env *Environment, d *mutualDecl, consts []*Constant
 			rec.Rules = nil
 			for _, rule := range c.Rec.Rules {
 				ctor := rule.Ctor
-				if auxI, ok := n.auxCtors[ctor]; ok {
-					head, _ := appHeadConst(n.nestedOf(auxI))
-					ctor = head.Name + ctor[len(auxI):]
+				if c, ok := n.auxCtors[ctor]; ok {
+					ctor = c.orig
 				}
 				rec.Rules = append(rec.Rules, RecursorRule{Ctor: ctor, NumFields: rule.NumFields,
 					RHS: n.restoreNested(rule.RHS, recNames)})

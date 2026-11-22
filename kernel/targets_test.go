@@ -1,10 +1,14 @@
 package kernel_test
 
 import (
+	"bytes"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lukehoban/nael/export"
 	k "github.com/lukehoban/nael/kernel"
 )
 
@@ -242,6 +246,9 @@ func TestRejectsInvalidNested(t *testing.T) {
 			prod := apps(k.NewConst("Prod", []k.Level{k.Zero, k.Zero}), apps(k.NewConst("Fin", nil), bv(0)), self)
 			return pi("n", nat, pi("x", list(prod), self))
 		}), "cannot contain local variables"},
+		// inductive Bad | mk : List.{} Bad → Bad
+		{badInductive("Bad", 1, func(self k.Expr) k.Expr { return pi("x", apps(k.NewConst("List", nil), self), self) }),
+			"incorrect number of universe levels"},
 	}
 	for _, c := range cases {
 		err := envOf(t, loadExport(t, "nested.ndjson")).Add(c.decl)
@@ -272,4 +279,32 @@ func TestNatZeroLiteral(t *testing.T) {
 	big := natLt(1 << 62)
 	sum := apps(k.NewConst("Nat.add", nil), k.NewConst("Nat.zero", nil), big)
 	checkTheorems(t, "basic.ndjson", []*k.TheoremDecl{{Name: "zero_add_big", Type: eqNat(sum, big), Value: reflNat(big)}}, true)
+}
+
+// The kernel does not require constructors to be named after their type. The
+// auxiliary copies of such constructors keep their names, as in Lean, so they
+// clash with the originals instead of being restored to some other constant.
+func TestRejectsNestedThroughOddlyNamedCtor(t *testing.T) {
+	data, err := os.ReadFile("../tests/lean/nested.ndjson")
+	if err != nil {
+		t.Fatal(err)
+	}
+	two := regexp.MustCompile(`\{"in":(\d+),"str":\{"pre":0,"str":"Two"\}\}`).FindSubmatch(data)
+	ctorA := regexp.MustCompile(`\{"in":(\d+),"str":\{"pre":` + string(two[1]) + `,"str":"a"\}\}`)
+	for _, name := range []string{"c", "Twoa"} {
+		renamed := ctorA.ReplaceAll(data, []byte(`{"in":$1,"str":{"pre":0,"str":"`+name+`"}}`))
+		decls, err := export.Parse(bytes.NewReader(renamed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := k.NewEnvironment()
+		for _, d := range decls {
+			if err = env.Add(d); err != nil {
+				break
+			}
+		}
+		if err == nil || !strings.Contains(err.Error(), "UsesTwo") || !strings.Contains(err.Error(), "already been declared") {
+			t.Errorf("Two.a renamed to %s: got %v", name, err)
+		}
+	}
 }

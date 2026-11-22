@@ -28,3 +28,11 @@ end
 noncomputable def roseRec := @Rose.rec
 noncomputable def exprRec := @Expr'.rec
 noncomputable def syntaxRec := @Lean.Syntax.rec
+
+-- Used by the tests, which rename Two.a in the export.
+inductive Two (α : Type) where
+  | a : Two α
+  | b : Two α
+
+inductive UsesTwo where
+  | mk : Two UsesTwo → UsesTwo
