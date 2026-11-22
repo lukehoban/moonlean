@@ -48,6 +48,51 @@ and `n + 0 = n` by computation. Its export (plus dependencies such as `Nat`, `Na
 The exporter's recursors are not trusted: nael generates each recursor and its
 reduction rules itself and rejects the declaration if the exported ones differ.
 
+## 🌙 MoonBit port
+
+[`moonbit/`](moonbit) is a line-for-line port to [MoonBit](https://www.moonbitlang.com) with the same
+algorithms (hash-consing, batched substitution, the same caches) and the same tests. Errors use
+`raise`, and the kernel's node kinds are a sum type with pattern matching.
+
+```sh
+cd moonbit
+moon test --target js
+moon build --target js --release && node _build/js/release/build/cmd/nael/nael.js -v ../tests/lean/basic.ndjson
+```
+
+📏 **Size** (non-blank, non-comment lines; `moon fmt` vs `gofmt`):
+
+| | Go | MoonBit |
+| --- | ---: | ---: |
+| level | 239 | 159 |
+| expr (+ intern) | 430 | 358 |
+| env | 236 | 176 |
+| typechecker | 234 | 248 |
+| whnf | 266 | 233 |
+| defeq | 234 | 245 |
+| inductive | 330 | 365 |
+| export | 332 | 301 |
+| main | 38 | 37 |
+| **total** | **2,339** | **2,122 (−9%)** |
+| characters (non-whitespace) | 48.3k | 41.5k (−14%) |
+
+Sum types and `match` shrink levels, the environment and the parser. `moon fmt` puts each
+parameter of multi-argument methods on its own line, so typechecker, defeq and inductive
+come out longer.
+
+⏱️ **Speed** (`/tmp/init.ndjson`, 414 declarations from Lean's `Init` prelude, best of 5):
+
+| | Go (native) | MoonBit (JS backend, Node 26) |
+| --- | ---: | ---: |
+| parse | ~22 ms | ~100 ms |
+| check | ~63 ms | ~160 ms |
+| end to end | ~0.09 s | ~0.31 s |
+
+> ⚠️ Only MoonBit's JS backend could be measured: the native and C backends are not in the
+> open-source toolchain build available here, and the wasm-gc build miscompiles string
+> interpolation. The JS profile is spread out (GC ≈ 15%, hash maps, the JSON parser) with no
+> single hotspot, so native MoonBit would likely be closer to Go (untested).
+
 ## 🚧 Not yet supported
 
 - Mutual and nested inductive types

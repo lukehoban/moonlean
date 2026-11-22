@@ -1,0 +1,20 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "lukehoban/nael/export"
+
+import {
+  "lukehoban/nael/kernel",
+}
+
+// Values
+pub fn parse(String) -> Array[@kernel.Decl] raise ExportError
+
+// Errors
+pub suberror ExportError {
+  ExportError(String)
+}
+
+// Types and methods
+
+// Type aliases
+
+// Traits
