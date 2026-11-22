@@ -1,0 +1,296 @@
+///|
+/// Decides whether t and s are definitionally equal.
+/// (Lean: type_checker::is_def_eq_core.)
+fn TypeChecker::is_def_eq(
+  self : TypeChecker,
+  t : Expr,
+  s : Expr,
+) -> Bool raise KernelError {
+  if self.quick_is_def_eq(t, s) is Some(r) {
+    return r
+  }
+  if self.eqv_cache.get((t, s)) is Some(r) {
+    return r
+  }
+  let r = self.is_def_eq_core(t, s)
+  self.eqv_cache[(t, s)] = r
+  r
+}
+
+///|
+/// Cases that need no reduction. None means undecided.
+fn TypeChecker::quick_is_def_eq(
+  self : TypeChecker,
+  t : Expr,
+  s : Expr,
+) -> Bool? raise KernelError {
+  if t == s { // hash-consed: identity is structural equality
+    return Some(true)
+  }
+  match (t.node, s.node) {
+    (Sort(a), Sort(b)) => Some(a.equiv(b))
+    (Lam(_, _, _, _), Lam(_, _, _, _)) | (Pi(_, _, _, _), Pi(_, _, _, _)) =>
+      Some(self.is_def_eq_binders(t, s))
+    (NatLit(a), NatLit(b)) => Some(a == b)
+    (StrLit(a), StrLit(b)) => Some(a == b)
+    _ => None
+  }
+}
+
+///|
+/// Compares two lambdas (or two Pis) binder by binder, opening all binders
+/// with a single substitution at the end. Binder types that are identical
+/// before instantiation need not be compared.
+fn TypeChecker::is_def_eq_binders(
+  self : TypeChecker,
+  t : Expr,
+  s : Expr,
+) -> Bool raise KernelError {
+  let subst = []
+  let mut t = t
+  let mut s = s
+  while true {
+    match (t.node, s.node) {
+      (Lam(n, tt, tb, bi), Lam(_, st, sb, _))
+      | (Pi(n, tt, tb, bi), Pi(_, st, sb, _)) => {
+        let ty = instantiate_rev(tt, subst)
+        if tt != st && !self.is_def_eq(ty, instantiate_rev(st, subst)) {
+          return false
+        }
+        subst.push(fvar(n, ty, bi))
+        t = tb
+        s = sb
+      }
+      _ => break
+    }
+  }
+  self.is_def_eq(instantiate_rev(t, subst), instantiate_rev(s, subst))
+}
+
+///|
+/// The slow path: reduce both sides step by step and compare.
+fn TypeChecker::is_def_eq_core(
+  self : TypeChecker,
+  t : Expr,
+  s : Expr,
+) -> Bool raise KernelError {
+  let t = self.whnf_core(t)
+  let s = self.whnf_core(s)
+  if self.quick_is_def_eq(t, s) is Some(r) {
+    return r
+  }
+  // Proof irrelevance: any two proofs of the same proposition are equal.
+  let tt = self.infer_type(t)
+  if self.is_prop(tt) {
+    return self.is_def_eq(tt, self.infer_type(s))
+  }
+  if self.is_def_eq_nat(t, s) is Some(r) {
+    return r
+  }
+  self.lazy_delta_reduction(t, s)
+}
+
+///|
+/// Unfolds definitions step by step, always unfolding the side with the
+/// greater definitional height first, until the two sides are decided equal
+/// or neither can be unfolded further.
+fn TypeChecker::lazy_delta_reduction(
+  self : TypeChecker,
+  t : Expr,
+  s : Expr,
+) -> Bool raise KernelError {
+  let mut t = t
+  let mut s = s
+  while true {
+    if self.reduce_nat(t) is Some(v) {
+      return self.is_def_eq(v, s)
+    }
+    if self.reduce_nat(s) is Some(v) {
+      return self.is_def_eq(t, v)
+    }
+    match (self.delta_info(t), self.delta_info(s)) {
+      (None, None) => return self.is_def_eq_unfolded(t, s)
+      (Some(dt), Some(ds)) if dt.rank() == ds.rank() => {
+        // Same height. If it is the same definition, try the arguments first.
+        if dt.name == ds.name && self.is_def_eq_same_head(t, s) {
+          return true
+        }
+        t = self.unfold(t)
+        s = self.unfold(s)
+      }
+      (Some(dt), Some(ds)) if ds.rank() > dt.rank() => s = self.unfold(s)
+      (None, Some(_)) => s = self.unfold(s)
+      _ => t = self.unfold(t)
+    }
+    if self.quick_is_def_eq(t, s) is Some(r) {
+      return r
+    }
+  }
+  panic()
+}
+
+///|
+/// `c.{us} as =?= c.{vs} bs` by comparing the levels and arguments.
+fn TypeChecker::is_def_eq_same_head(
+  self : TypeChecker,
+  t : Expr,
+  s : Expr,
+) -> Bool raise KernelError {
+  let (tf, targs) = t.app_args()
+  let (sf, sargs) = s.app_args()
+  guard tf.node is Const(_, tls) && sf.node is Const(_, sls) else {
+    return false
+  }
+  levels_equiv(tls, sls) && self.is_def_eq_args(targs, sargs)
+}
+
+///|
+fn TypeChecker::unfold(self : TypeChecker, e : Expr) -> Expr raise KernelError {
+  self.whnf_core(self.unfold_definition(e).unwrap())
+}
+
+///|
+/// Compares two terms in whnf whose heads cannot be unfolded.
+fn TypeChecker::is_def_eq_unfolded(
+  self : TypeChecker,
+  t : Expr,
+  s : Expr,
+) -> Bool raise KernelError {
+  if self.is_def_eq_nat(t, s) is Some(r) {
+    return r
+  }
+  match (t.node, s.node) {
+    (Const(a, als), Const(b, bls)) if a == b && levels_equiv(als, bls) =>
+      return true
+    (Proj(_, i, a), Proj(_, j, b)) if i == j && self.is_def_eq(a, b) =>
+      return true
+    _ => ()
+  }
+  self.is_def_eq_app(t, s) ||
+  self.try_eta_expansion(t, s) ||
+  self.try_eta_expansion(s, t) ||
+  self.try_eta_struct(t, s) ||
+  self.try_eta_struct(s, t) ||
+  self.is_def_eq_unit_like(t, s)
+}
+
+///|
+fn TypeChecker::is_def_eq_args(
+  self : TypeChecker,
+  as_ : Array[Expr],
+  bs : Array[Expr],
+) -> Bool raise KernelError {
+  if as_.length() != bs.length() {
+    return false
+  }
+  for i, a in as_ {
+    if !self.is_def_eq(a, bs[i]) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn TypeChecker::is_def_eq_app(
+  self : TypeChecker,
+  t : Expr,
+  s : Expr,
+) -> Bool raise KernelError {
+  guard t.node is App(_, _) && s.node is App(_, _) else { return false }
+  let (tf, targs) = t.app_args()
+  let (sf, sargs) = s.app_args()
+  targs.length() == sargs.length() &&
+  self.is_def_eq(tf, sf) &&
+  self.is_def_eq_args(targs, sargs)
+}
+
+///|
+/// `(fun x => b) =?= s` becomes `(fun x => b) =?= (fun x => s x)`.
+fn TypeChecker::try_eta_expansion(
+  self : TypeChecker,
+  t : Expr,
+  s : Expr,
+) -> Bool raise KernelError {
+  guard t.node is Lam(_, _, _, _) && !(s.node is Lam(_, _, _, _)) else {
+    return false
+  }
+  guard self.whnf(self.infer_type(s)).node is Pi(n, dom, _, bi) else {
+    return false
+  }
+  self.is_def_eq(t, lam(n, dom, app(s, bvar(0)), bi))
+}
+
+///|
+/// `t =?= C params f1 ... fn` becomes `t.i =?= fi` for each field.
+fn TypeChecker::try_eta_struct(
+  self : TypeChecker,
+  t : Expr,
+  s : Expr,
+) -> Bool raise KernelError {
+  let (c, args) = s.app_args()
+  guard c.node is Const(n, _) &&
+    self.env.get(n) is Some({ kind: Ctor(cv), .. }) &&
+    self.env.structure_like(cv.induct) is Some(_) &&
+    args.length() == cv.num_params + cv.num_fields else {
+    return false
+  }
+  if !self.is_def_eq(self.infer_type(t), self.infer_type(s)) {
+    return false
+  }
+  for i in 0..<cv.num_fields {
+    if !self.is_def_eq(proj(cv.induct, i, t), args[cv.num_params + i]) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// All values of a structure with no fields are equal.
+fn TypeChecker::is_def_eq_unit_like(
+  self : TypeChecker,
+  t : Expr,
+  s : Expr,
+) -> Bool raise KernelError {
+  let tt = self.whnf(self.infer_type(t))
+  guard tt.head().node is Const(n, _) &&
+    self.env.structure_like(n)
+    is Some({ kind: Ctor({ num_fields: 0, .. }), .. }) else {
+    return false
+  }
+  self.is_def_eq(tt, self.infer_type(s))
+}
+
+///|
+/// Relates literals to Nat.zero / Nat.succ: 0 =?= Nat.zero, and
+/// n+1 =?= Nat.succ m as n =?= m.
+fn TypeChecker::is_def_eq_nat(
+  self : TypeChecker,
+  t : Expr,
+  s : Expr,
+) -> Bool? raise KernelError {
+  match (nat_pred(t), nat_pred(s)) {
+    (Some(a), Some(b)) => Some(self.is_def_eq(a, b))
+    _ => if is_nat_zero(t) && is_nat_zero(s) { Some(true) } else { None }
+  }
+}
+
+///|
+/// n for a literal n+1 or for `Nat.succ n`.
+fn nat_pred(e : Expr) -> Expr? {
+  match e.node {
+    NatLit(v) if !v.is_zero() => Some(nat(v - 1N))
+    App({ node: Const("Nat.succ", _), .. }, n) => Some(n)
+    _ => None
+  }
+}
+
+///|
+fn is_nat_zero(e : Expr) -> Bool {
+  match e.node {
+    NatLit(v) => v.is_zero()
+    Const("Nat.zero", _) => true
+    _ => false
+  }
+}

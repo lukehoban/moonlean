@@ -1,0 +1,283 @@
+///|
+/// Reduces e to weak head normal form using beta, zeta (let), projection and
+/// recursor (iota) reduction, but without unfolding definitions.
+fn TypeChecker::whnf_core(
+  self : TypeChecker,
+  e : Expr,
+) -> Expr raise KernelError {
+  guard e.node is (App(_, _) | Let(_, _, _, _) | Proj(_, _, _)) else {
+    return e
+  }
+  if self.whnf_core_cache.get(e) is Some(r) {
+    return r
+  }
+  let r = match e.node {
+    Let(_, _, v, body) => self.whnf_core(instantiate(body, v))
+    Proj(_, idx, s) =>
+      match self.reduce_proj(idx, s) {
+        Some(v) => self.whnf_core(v)
+        None => e
+      }
+    _ => {
+      let (f0, args) = e.app_args()
+      let f = self.whnf_core(f0)
+      if f.node is Lam(_, _, _, _) {
+        self.whnf_core(beta(f, args))
+      } else if self.reduce_rec(f, args) is Some(v) {
+        self.whnf_core(v)
+      } else if f != f0 {
+        mk_apps(f, args)
+      } else {
+        e
+      }
+    }
+  }
+  self.whnf_core_cache[e] = r
+  r
+}
+
+///|
+/// Reduces e to weak head normal form, unfolding definitions as needed.
+fn TypeChecker::whnf(self : TypeChecker, e : Expr) -> Expr raise KernelError {
+  if e.node
+    is (Sort(_)
+    | Pi(_, _, _, _)
+    | Lam(_, _, _, _)
+    | NatLit(_)
+    | StrLit(_)
+    | FVar(_, _, _)) {
+    return e
+  }
+  if self.whnf_cache.get(e) is Some(r) {
+    return r
+  }
+  let mut r = e
+  while true {
+    r = self.whnf_core(r)
+    if self.reduce_nat(r) is Some(v) {
+      r = v
+      break
+    }
+    match self.unfold_definition(r) {
+      Some(v) => r = v
+      None => break
+    }
+  }
+  self.whnf_cache[e] = r
+  r
+}
+
+///|
+/// The definition at the head of e, if it can be unfolded.
+fn TypeChecker::delta_info(self : TypeChecker, e : Expr) -> ConstantInfo? {
+  guard e.head().node is Const(n, ls) &&
+    self.env.get(n) is Some(info) &&
+    info.unfoldable() &&
+    info.level_params.length() == ls.length() else {
+    return None
+  }
+  Some(info)
+}
+
+///|
+/// Replaces the head constant of e by its definition (delta).
+fn TypeChecker::unfold_definition(self : TypeChecker, e : Expr) -> Expr? {
+  guard self.delta_info(e) is Some(info) else { return None }
+  let (c, args) = e.app_args()
+  Some(mk_apps(self.env.instantiate(info, c, true), args))
+}
+
+///|
+/// Reduces `(C params fields).idx` to the field.
+fn TypeChecker::reduce_proj(
+  self : TypeChecker,
+  idx : Int32,
+  s : Expr,
+) -> Expr? raise KernelError {
+  let (c, args) = self.whnf(s).app_args()
+  guard c.node is Const(n, _) && self.env.get(n) is Some({ kind: Ctor(cv), .. }) else {
+    return None
+  }
+  args.get(cv.num_params + idx)
+}
+
+///|
+/// Iota reduction: a recursor applied to a constructor application computes
+/// by the matching recursor rule.
+fn TypeChecker::reduce_rec(
+  self : TypeChecker,
+  f : Expr,
+  args : Array[Expr],
+) -> Expr? raise KernelError {
+  guard f.node is Const(n, ls) &&
+    self.env.get(n) is Some({ kind: Rec(rec), level_params, .. }) &&
+    level_params.length() == ls.length() else {
+    return None
+  }
+  let n_prefix = rec.num_params + rec.num_motives + rec.num_minors
+  let major_idx = n_prefix + rec.num_indices
+  guard args.get(major_idx) is Some(major) else { return None }
+  let major = if rec.k { self.to_ctor_when_k(rec, major) } else { major }
+  let major = match self.whnf(major) {
+    { node: NatLit(v), .. } => nat_lit_to_ctor(v)
+    major => self.to_ctor_when_structure(rec.induct, major)
+  }
+  let (ctor, ctor_args) = major.app_args()
+  guard ctor.node is Const(cn, _) &&
+    rec.rules.search_by(r => r.ctor == cn) is Some(i) &&
+    ctor_args.length() >= rec.rules[i].num_fields else {
+    return None
+  }
+  let rule = rec.rules[i]
+  let rhs = instantiate_lparams(rule.rhs, level_params, ls)
+  let rhs = mk_apps(rhs, args[:n_prefix])
+  let rhs = mk_apps(rhs, ctor_args[ctor_args.length() - rule.num_fields:])
+  Some(mk_apps(rhs, args[major_idx + 1:]))
+}
+
+///|
+/// For K-like inductives (e.g. Eq), any major premise whose type matches the
+/// unique constructor's type can be treated as that constructor.
+fn TypeChecker::to_ctor_when_k(
+  self : TypeChecker,
+  rec : RecVal,
+  major : Expr,
+) -> Expr raise KernelError {
+  let ty = self.whnf(self.infer_type(major))
+  let (head, args) = ty.app_args()
+  guard head.node is Const(hn, hls) &&
+    hn == rec.induct &&
+    self.env.get(hn) is Some({ kind: Induct(ind), .. }) else {
+    return major
+  }
+  let ctor = mk_apps(cnst(ind.ctors[0], hls), args[:rec.num_params])
+  if self.is_def_eq(ty, self.infer_type(ctor)) {
+    ctor
+  } else {
+    major
+  }
+}
+
+///|
+/// Eta-expands a value of a structure type into `C params (e.1) ... (e.n)` so
+/// that the recursor can reduce on it.
+fn TypeChecker::to_ctor_when_structure(
+  self : TypeChecker,
+  ind : String,
+  e : Expr,
+) -> Expr raise KernelError {
+  guard self.env.structure_like(ind) is Some({ kind: Ctor(cv), name: ctor, .. }) else {
+    return e
+  }
+  if e.head().node is Const(n, _) &&
+    self.env.get(n) is Some({ kind: Ctor(_), .. }) {
+    return e
+  }
+  let ty = self.whnf(self.infer_type(e))
+  let (head, args) = ty.app_args()
+  guard head.node is Const(hn, hls) && hn == ind && !self.is_prop(ty) else {
+    return e
+  }
+  let mut r = mk_apps(cnst(ctor, hls), args)
+  for i in 0..<cv.num_fields {
+    r = app(r, proj(ind, i, e))
+  }
+  r
+}
+
+// Nat literals. Arithmetic on literals is computed directly instead of by
+// unfolding the unary definitions (as the Lean kernel does with GMP).
+
+///|
+fn nat_lit_to_ctor(v : @bigint.BigInt) -> Expr {
+  if v.is_zero() {
+    cnst("Nat.zero", [])
+  } else {
+    app(cnst("Nat.succ", []), nat(v - 1N))
+  }
+}
+
+///|
+fn bool_const(b : Bool) -> Expr {
+  cnst(if b { "Bool.true" } else { "Bool.false" }, [])
+}
+
+///|
+let nat_binops : Set[String] = Set([
+  "Nat.add", "Nat.sub", "Nat.mul", "Nat.div", "Nat.mod", "Nat.gcd", "Nat.land", "Nat.lor",
+  "Nat.xor", "Nat.pow", "Nat.shiftLeft", "Nat.shiftRight", "Nat.beq", "Nat.ble",
+])
+
+///|
+/// Bounds exponents and shift amounts, so a single step cannot produce an
+/// enormous number.
+let max_nat_exp : @bigint.BigInt = 16777216N // 2^24
+
+///|
+/// Evaluates a binary Nat operation on literals; None means "do not reduce".
+fn nat_binop(op : String, a : @bigint.BigInt, b : @bigint.BigInt) -> Expr? {
+  let r = match op {
+    "Nat.add" => a + b
+    "Nat.sub" => if a < b { 0N } else { a - b }
+    "Nat.mul" => a * b
+    "Nat.div" => if b.is_zero() { 0N } else { a / b }
+    "Nat.mod" => if b.is_zero() { a } else { a % b }
+    "Nat.gcd" => gcd(a, b)
+    "Nat.land" => a & b
+    "Nat.lor" => a | b
+    "Nat.xor" => a ^ b
+    "Nat.pow" if b < max_nat_exp => a.pow(b)
+    "Nat.shiftLeft" if b < max_nat_exp => a << b.to_int()
+    "Nat.shiftRight" => if b < max_nat_exp { a >> b.to_int() } else { 0N }
+    "Nat.beq" => return Some(bool_const(a == b))
+    "Nat.ble" => return Some(bool_const(a <= b))
+    _ => return None
+  }
+  Some(nat(r))
+}
+
+///|
+fn gcd(a : @bigint.BigInt, b : @bigint.BigInt) -> @bigint.BigInt {
+  if b.is_zero() {
+    a
+  } else {
+    gcd(b, a % b)
+  }
+}
+
+///|
+fn TypeChecker::whnf_nat(
+  self : TypeChecker,
+  e : Expr,
+) -> @bigint.BigInt? raise KernelError {
+  match self.whnf(e).node {
+    NatLit(v) => Some(v)
+    _ => None
+  }
+}
+
+///|
+/// Evaluates Nat.succ and binary Nat operations on literals.
+fn TypeChecker::reduce_nat(
+  self : TypeChecker,
+  e : Expr,
+) -> Expr? raise KernelError {
+  guard e.head().node is Const(n, []) &&
+    n.has_prefix("Nat.") &&
+    self.env.consts.contains("Nat") else {
+    return None
+  }
+  match e.app_args().1 {
+    [a] if n == "Nat.succ" => self.whnf_nat(a).map(v => nat(v + 1N))
+    [a] if n == "Nat.log2" =>
+      self
+      .whnf_nat(a)
+      .map(v => nat(@bigint.BigInt::from_int((v.bit_length() - 1).max(0))))
+    [a, b] if nat_binops.contains(n) =>
+      match (self.whnf_nat(a), self.whnf_nat(b)) {
+        (Some(x), Some(y)) => nat_binop(n, x, y)
+        _ => None
+      }
+    _ => None
+  }
+}

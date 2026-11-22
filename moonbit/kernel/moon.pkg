@@ -1,0 +1,5 @@
+import {
+  "moonbitlang/core/bigint",
+}
+
+warnings = "-implicit_impl_as_method"

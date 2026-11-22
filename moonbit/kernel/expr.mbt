@@ -1,0 +1,461 @@
+///|
+pub(all) enum BinderInfo {
+  Default
+  Implicit
+  StrictImplicit
+  InstImplicit
+} derive(Eq, Hash)
+
+///|
+/// A Lean expression. Bound variables are de Bruijn indices; while type
+/// checking, binders are opened by replacing them with free variables (FVar)
+/// that carry their type ("locally nameless").
+///
+/// Every Expr except FVar is hash-consed (see `mk`): structurally equal terms
+/// are the same node, so `==` (which compares ids) is structural equality and
+/// the type checker's caches hit for any equal term. Binder names and binder
+/// info are not part of the identity, so alpha-equivalent terms share a node.
+pub struct Expr {
+  id : Int32
+  node : Node
+  bvar_range : Int32 // 1 + largest loose bound variable index (0 = closed)
+  has_fvar : Bool
+  has_lparam : Bool
+}
+
+///|
+pub(all) enum Node {
+  BVar(Int32)
+  FVar(String, Expr, BinderInfo) // an opened binder: name, type; unique by id
+  Sort(Level)
+  Const(String, Array[Level])
+  App(Expr, Expr)
+  Lam(String, Expr, Expr, BinderInfo) // fun (name : type) => body
+  Pi(String, Expr, Expr, BinderInfo) // (name : type) → body
+  Let(String, Expr, Expr, Expr) // let name : type := value; body
+  NatLit(@bigint.BigInt)
+  StrLit(String)
+  Proj(String, Int32, Expr) // field idx (0-based) of a value of structure name
+} derive(Eq, Hash)
+
+///|
+pub impl Eq for Expr with fn equal(a, b) {
+  a.id == b.id
+}
+
+///|
+pub impl Hash for Expr with fn hash_combine(self, h) {
+  h.combine_int(self.id)
+}
+
+///|
+let next_id : Ref[Int32] = Ref(0)
+
+///|
+let interned : Map[Node, Expr] = Map([])
+
+///|
+fn new_expr(node : Node) -> Expr {
+  fn max(a : Int32, b : Int32) {
+    if a > b {
+      a
+    } else {
+      b
+    }
+  }
+
+  let (bvar_range, has_fvar, has_lparam) = match node {
+    BVar(i) => (i + 1, false, false)
+    FVar(_, _, _) => (0, true, false)
+    Sort(l) => (0, false, l.has_param())
+    Const(_, ls) => (0, false, ls.iter().any(Level::has_param))
+    NatLit(_) | StrLit(_) => (0, false, false)
+    App(f, a) =>
+      (
+        max(f.bvar_range, a.bvar_range),
+        f.has_fvar || a.has_fvar,
+        f.has_lparam || a.has_lparam,
+      )
+    Lam(_, t, b, _) | Pi(_, t, b, _) =>
+      (
+        max(t.bvar_range, b.bvar_range - 1),
+        t.has_fvar || b.has_fvar,
+        t.has_lparam || b.has_lparam,
+      )
+    Let(_, t, v, b) =>
+      (
+        max(max(t.bvar_range, v.bvar_range), b.bvar_range - 1),
+        t.has_fvar || v.has_fvar || b.has_fvar,
+        t.has_lparam || v.has_lparam || b.has_lparam,
+      )
+    Proj(_, _, s) => (s.bvar_range, s.has_fvar, s.has_lparam)
+  }
+  next_id.val += 1
+  { id: next_id.val, node, bvar_range, has_fvar, has_lparam, }
+}
+
+///|
+/// Returns the unique node for `node` (hash-consing).
+fn mk(node : Node) -> Expr {
+  let key = match node {
+    Lam(_, t, b, _) => Lam("", t, b, Default)
+    Pi(_, t, b, _) => Pi("", t, b, Default)
+    Let(_, t, v, b) => Let("", t, v, b)
+    _ => node
+  }
+  match interned.get(key) {
+    Some(e) => e
+    None => {
+      let e = new_expr(node)
+      interned[key] = e
+      e
+    }
+  }
+}
+
+///|
+pub fn bvar(i : Int32) -> Expr {
+  mk(BVar(i))
+}
+
+///|
+pub fn sort(l : Level) -> Expr {
+  mk(Sort(l))
+}
+
+///|
+pub fn cnst(n : String, ls : Array[Level]) -> Expr {
+  mk(Const(n, ls))
+}
+
+///|
+pub fn app(f : Expr, a : Expr) -> Expr {
+  mk(App(f, a))
+}
+
+///|
+pub fn lam(n : String, ty : Expr, body : Expr, bi : BinderInfo) -> Expr {
+  mk(Lam(n, ty, body, bi))
+}
+
+///|
+pub fn pi(n : String, ty : Expr, body : Expr, bi : BinderInfo) -> Expr {
+  mk(Pi(n, ty, body, bi))
+}
+
+///|
+pub fn let_in(n : String, ty : Expr, val : Expr, body : Expr) -> Expr {
+  mk(Let(n, ty, val, body))
+}
+
+///|
+pub fn nat(v : @bigint.BigInt) -> Expr {
+  mk(NatLit(v))
+}
+
+///|
+pub fn str(s : String) -> Expr {
+  mk(StrLit(s))
+}
+
+///|
+pub fn proj(s : String, idx : Int32, e : Expr) -> Expr {
+  mk(Proj(s, idx, e))
+}
+
+///|
+/// A fresh free variable. Not hash-consed: every call makes a new one.
+fn fvar(n : String, ty : Expr, bi : BinderInfo) -> Expr {
+  new_expr(FVar(n, ty, bi))
+}
+
+///|
+fn mk_apps(f : Expr, args : ArrayView[Expr]) -> Expr {
+  args.fold(init=f, app)
+}
+
+///|
+/// Splits `f a1 ... an` into f and [a1, ..., an].
+fn Expr::app_args(self : Expr) -> (Expr, Array[Expr]) {
+  let args = []
+  let mut e = self
+  while e.node is App(f, a) {
+    args.push(a)
+    e = f
+  }
+  args.rev_in_place()
+  (e, args)
+}
+
+///|
+/// The head of `f a1 ... an`, f.
+fn Expr::head(self : Expr) -> Expr {
+  let mut e = self
+  while e.node is App(f, _) {
+    e = f
+  }
+  e
+}
+
+///|
+/// Applies the lambda f to args: as many arguments as there are leading
+/// lambdas are substituted at once, and the rest are reapplied.
+fn beta(f : Expr, args : ArrayView[Expr]) -> Expr {
+  let mut f = f
+  let mut i = 0
+  while i < args.length() && f.node is Lam(_, _, body, _) {
+    f = body
+    i += 1
+  }
+  mk_apps(instantiate_rev(f, args[:i]), args[i:])
+}
+
+///|
+/// Rebuilds a Lam or Pi with a new type and body (keeping it if unchanged).
+fn Expr::with_binder(self : Expr, ty : Expr, body : Expr) -> Expr {
+  match self.node {
+    Lam(_, t, b, _) | Pi(_, t, b, _) if t == ty && b == body => self
+    Lam(n, _, _, bi) => lam(n, ty, body, bi)
+    Pi(n, _, _, bi) => pi(n, ty, body, bi)
+    _ => abort("with_binder: not a binder")
+  }
+}
+
+///|
+/// Rebuilds e bottom-up. `f` is called on every subterm first (with the number
+/// of binders above it); if it returns Some, that is the result. Results are
+/// cached so shared subterms (exports are DAGs) are visited once.
+fn rewrite(e : Expr, f : (Expr, Int32) -> Expr?) -> Expr {
+  let cache : Map[(Int32, Int32), Expr] = Map([])
+  fn visit(e : Expr, depth : Int32) -> Expr {
+    if f(e, depth) is Some(r) {
+      return r
+    }
+    if cache.get((e.id, depth)) is Some(r) {
+      return r
+    }
+    let r = match e.node {
+      App(g, a) => {
+        let g1 = visit(g, depth)
+        let a1 = visit(a, depth)
+        if g1 == g && a1 == a {
+          e
+        } else {
+          app(g1, a1)
+        }
+      }
+      Lam(_, t, b, _) | Pi(_, t, b, _) =>
+        e.with_binder(visit(t, depth), visit(b, depth + 1))
+      Let(n, t, v, b) => {
+        let (t1, v1, b1) = (
+          visit(t, depth),
+          visit(v, depth),
+          visit(b, depth + 1),
+        )
+        if t1 == t && v1 == v && b1 == b {
+          e
+        } else {
+          let_in(n, t1, v1, b1)
+        }
+      }
+      Proj(n, i, s) => {
+        let s1 = visit(s, depth)
+        if s1 == s {
+          e
+        } else {
+          proj(n, i, s1)
+        }
+      }
+      _ => e
+    }
+    cache[(e.id, depth)] = r
+    r
+  }
+
+  visit(e, 0)
+}
+
+///|
+/// Substitutes vs for the loose bound variables of body, with the last element
+/// replacing #0 (the innermost binder), the one before it #1, and so on. Other
+/// loose bound variables are shifted down. The vs must be closed.
+/// (Lean: instantiate_rev.)
+fn instantiate_rev(body : Expr, vs : ArrayView[Expr]) -> Expr {
+  let n = vs.length()
+  if n == 0 || body.bvar_range == 0 {
+    return body
+  }
+  rewrite(body, (e, depth) => {
+    if e.bvar_range <= depth {
+      return Some(e)
+    }
+    match e.node {
+      BVar(i) if i - depth < n => Some(vs[n - 1 - (i - depth)])
+      BVar(i) => Some(bvar(i - n))
+      _ => None
+    }
+  })
+}
+
+///|
+/// Replaces bound variable 0 in body with v (which must be closed).
+fn instantiate(body : Expr, v : Expr) -> Expr {
+  instantiate_rev(body, [v])
+}
+
+///|
+/// The inverse of instantiate_rev: replaces the free variable fvs[len-1] by #0,
+/// fvs[len-2] by #1, and so on.
+fn abstract_fvars(e : Expr, fvs : ArrayView[Expr]) -> Expr {
+  let n = fvs.length()
+  if n == 0 || !e.has_fvar {
+    return e
+  }
+  rewrite(e, (x, depth) => {
+    if !x.has_fvar {
+      return Some(x)
+    }
+    guard x.node is FVar(_, _, _) else { return None }
+    for j = n - 1; j >= 0; j = j - 1 {
+      if fvs[j] == x {
+        return Some(bvar(depth + n - 1 - j))
+      }
+    }
+    Some(x)
+  })
+}
+
+///|
+/// Substitutes universe levels for universe parameters.
+fn instantiate_lparams(
+  e : Expr,
+  names : Array[String],
+  levels : Array[Level],
+) -> Expr {
+  if names.length() == 0 || !e.has_lparam {
+    return e
+  }
+  rewrite(e, (x, _) => {
+    if !x.has_lparam {
+      return Some(x)
+    }
+    match x.node {
+      Sort(l) => Some(sort(l.instantiate(names, levels)))
+      Const(n, ls) => Some(cnst(n, ls.map(l => l.instantiate(names, levels))))
+      _ => None
+    }
+  })
+}
+
+///|
+/// Builds `Π (fvs...), body`, abstracting over the free variables.
+fn mk_pi(fvs : ArrayView[Expr], body : Expr) -> Expr {
+  mk_binders(pi, fvs, body)
+}
+
+///|
+/// Builds `fun (fvs...) => body`.
+fn mk_lam(fvs : ArrayView[Expr], body : Expr) -> Expr {
+  mk_binders(lam, fvs, body)
+}
+
+///|
+fn mk_binders(
+  mk_binder : (String, Expr, Expr, BinderInfo) -> Expr,
+  fvs : ArrayView[Expr],
+  body : Expr,
+) -> Expr {
+  let mut r = abstract_fvars(body, fvs)
+  for i = fvs.length() - 1; i >= 0; i = i - 1 {
+    guard fvs[i].node is FVar(n, ty, bi) else {
+      abort("mk_binders: not an fvar")
+    }
+    r = mk_binder(n, abstract_fvars(ty, fvs[:i]), r, bi)
+  }
+  r
+}
+
+///|
+/// Whether constant n appears in e.
+fn occurs_const(n : String, e : Expr) -> Bool {
+  let mut found = false
+  rewrite(e, (x, _) => {
+    if found {
+      return Some(x)
+    }
+    if x.node is Const(m, _) && m == n {
+      found = true
+    }
+    None
+  })
+  |> ignore
+  found
+}
+
+///|
+/// Prints an expression for error messages. Bound variables are shown by the
+/// name of their binder.
+pub impl Show for Expr with fn output(self, out) {
+  let names : Array[String] = [] // binders in scope, innermost last
+  let mut budget = 400
+  fn pr(e : Expr) -> Unit {
+    budget -= 1
+    if budget < 0 {
+      out.write_string("…")
+      return
+    }
+    match e.node {
+      BVar(i) if i < names.length() =>
+        out.write_string(names[names.length() - 1 - i])
+      BVar(i) => out.write_string("#\{i}")
+      FVar(n, _, _) => out.write_string(n)
+      Sort(l) => out.write_string("Sort \{l}")
+      Const(n, []) => out.write_string(n)
+      Const(n, ls) => {
+        out.write_string(n)
+        out.write_string(".{")
+        out.write_string(ls.map(Level::to_string).join(", "))
+        out.write_string("}")
+      }
+      App(_, _) => {
+        let (f, args) = e.app_args()
+        out.write_string("(")
+        pr(f)
+        for a in args {
+          out.write_string(" ")
+          pr(a)
+        }
+        out.write_string(")")
+      }
+      Lam(n, t, b, _) | Pi(n, t, b, _) => {
+        let is_pi = e.node is Pi(_, _, _, _)
+        out.write_string(if is_pi { "((\{n} : " } else { "(fun (\{n} : " })
+        pr(t)
+        out.write_string(if is_pi { ") → " } else { ") => " })
+        names.push(n)
+        pr(b)
+        names.pop() |> ignore
+        out.write_string(")")
+      }
+      Let(n, t, v, b) => {
+        out.write_string("(let \{n} : ")
+        pr(t)
+        out.write_string(" := ")
+        pr(v)
+        out.write_string("; ")
+        names.push(n)
+        pr(b)
+        names.pop() |> ignore
+        out.write_string(")")
+      }
+      NatLit(v) => out.write_string(v.to_string())
+      StrLit(s) => out.write_string(s.escape())
+      Proj(_, i, s) => {
+        pr(s)
+        out.write_string(".\{i + 1}")
+      }
+    }
+  }
+
+  pr(self)
+}

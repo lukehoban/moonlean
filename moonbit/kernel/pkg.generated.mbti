@@ -1,0 +1,146 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "lukehoban/nael/kernel"
+
+import {
+  "moonbitlang/core/bigint",
+}
+
+// Values
+pub fn app(Expr, Expr) -> Expr
+
+pub fn bvar(Int32) -> Expr
+
+pub fn cnst(String, Array[Level]) -> Expr
+
+pub fn lam(String, Expr, Expr, BinderInfo) -> Expr
+
+pub fn let_in(String, Expr, Expr, Expr) -> Expr
+
+pub fn nat(@bigint.BigInt) -> Expr
+
+pub fn pi(String, Expr, Expr, BinderInfo) -> Expr
+
+pub fn proj(String, Int32, Expr) -> Expr
+
+pub fn sort(Level) -> Expr
+
+pub fn str(String) -> Expr
+
+// Errors
+pub suberror KernelError {
+  KernelError(String)
+}
+
+// Types and methods
+pub(all) enum BinderInfo {
+  Default
+  Implicit
+  StrictImplicit
+  InstImplicit
+} derive(Eq, Hash)
+
+pub(all) enum ConstKind {
+  Axiom
+  Defn(Expr, Hints)
+  Thm(Expr)
+  Opaque(Expr)
+  Induct(InductVal)
+  Ctor(CtorVal)
+  Rec(RecVal)
+}
+
+pub(all) struct ConstantInfo {
+  name : String
+  level_params : Array[String]
+  ty : Expr
+  kind : ConstKind
+}
+
+pub(all) struct CtorVal {
+  induct : String
+  idx : Int32
+  num_params : Int32
+  num_fields : Int32
+}
+
+pub(all) enum Decl {
+  Single(ConstantInfo)
+  Inductive(Array[ConstantInfo], Array[ConstantInfo], Array[ConstantInfo])
+}
+pub fn Decl::name(Self) -> String
+
+pub struct Env {
+  consts : Map[String, ConstantInfo]
+  inst_cache : Map[(Expr, Bool), Expr]
+}
+pub fn Env::add(Self, Decl) -> Unit raise KernelError
+pub fn Env::new() -> Self
+
+pub struct Expr {
+  id : Int32
+  node : Node
+  bvar_range : Int32
+  has_fvar : Bool
+  has_lparam : Bool
+}
+pub impl Eq for Expr
+pub impl Hash for Expr
+pub impl Show for Expr
+
+pub(all) enum Hints {
+  OpaqueHint
+  Regular(Int32)
+  Abbrev
+}
+
+pub(all) struct InductVal {
+  num_params : Int32
+  num_indices : Int32
+  ctors : Array[String]
+  num_nested : Int32
+  is_rec : Bool
+  is_reflexive : Bool
+}
+
+pub(all) enum Level {
+  Zero
+  Succ(Level)
+  Max(Level, Level)
+  IMax(Level, Level)
+  Param(String)
+} derive(Eq, Hash)
+pub impl Show for Level
+
+pub(all) enum Node {
+  BVar(Int32)
+  FVar(String, Expr, BinderInfo)
+  Sort(Level)
+  Const(String, Array[Level])
+  App(Expr, Expr)
+  Lam(String, Expr, Expr, BinderInfo)
+  Pi(String, Expr, Expr, BinderInfo)
+  Let(String, Expr, Expr, Expr)
+  NatLit(@bigint.BigInt)
+  StrLit(String)
+  Proj(String, Int32, Expr)
+} derive(Eq, Hash)
+
+pub(all) struct RecRule {
+  ctor : String
+  num_fields : Int32
+  rhs : Expr
+}
+
+pub(all) struct RecVal {
+  induct : String
+  num_params : Int32
+  num_indices : Int32
+  num_motives : Int32
+  num_minors : Int32
+  rules : Array[RecRule]
+  k : Bool
+}
+
+// Type aliases
+
+// Traits
