@@ -57,11 +57,14 @@ type line struct {
 	StrVal *string
 	MData  *struct{ Expr int } `json:"mdata"`
 
-	Axiom     *constJSON
-	Def       *constJSON
-	Thm       *constJSON
-	Opaque    *constJSON
-	Quot      *constJSON
+	Axiom  *constJSON
+	Def    *constJSON
+	Thm    *constJSON
+	Opaque *constJSON
+	Quot   *struct {
+		constJSON
+		Kind string
+	}
 	Inductive *inductiveJSON
 }
 
@@ -337,7 +340,12 @@ func (p *parser) parseDecl(l *line) k.Declaration {
 		return &k.OpaqueDecl{Name: p.name(c.Name), LevelParams: p.nameList(c.LevelParams),
 			Type: p.expr(c.Type), Value: p.expr(c.Value)}
 	case l.Quot != nil:
-		p.fail("%s: quotient types are not supported yet", p.name(l.Quot.Name))
+		c := l.Quot
+		kind, ok := quotKinds[c.Kind]
+		if !ok {
+			p.fail("unknown quotient kind %q", c.Kind)
+		}
+		return &k.QuotDecl{Kind: kind, Name: p.name(c.Name), LevelParams: p.nameList(c.LevelParams), Type: p.expr(c.Type)}
 	case l.Inductive != nil:
 		return p.parseInductive(l.Inductive)
 	default:
@@ -345,6 +353,8 @@ func (p *parser) parseDecl(l *line) k.Declaration {
 	}
 	return nil
 }
+
+var quotKinds = map[string]k.QuotKind{"type": k.QuotType, "ctor": k.QuotMk, "lift": k.QuotLift, "ind": k.QuotInd}
 
 func (p *parser) parseInductive(v *inductiveJSON) k.Declaration {
 	d := &k.InductiveDecl{}

@@ -10,9 +10,14 @@ import (
 	k "github.com/lukehoban/nael/kernel"
 )
 
-func loadDecls(t *testing.T) []k.Declaration {
+func loadDecls(t *testing.T) []k.Declaration { return loadExport(t, "basic.ndjson") }
+
+func loadEnv(t *testing.T) *k.Environment { return envOf(t, loadDecls(t)) }
+
+// loadExport parses an export from tests/lean.
+func loadExport(t *testing.T, file string) []k.Declaration {
 	t.Helper()
-	f, err := os.Open("../tests/lean/basic.ndjson")
+	f, err := os.Open("../tests/lean/" + file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,10 +29,10 @@ func loadDecls(t *testing.T) []k.Declaration {
 	return decls
 }
 
-func loadEnv(t *testing.T) *k.Environment {
+func envOf(t *testing.T, decls []k.Declaration) *k.Environment {
 	t.Helper()
 	env := k.NewEnvironment()
-	for _, d := range loadDecls(t) {
+	for _, d := range decls {
 		if err := env.Add(d); err != nil {
 			t.Fatal(err)
 		}

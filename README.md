@@ -19,6 +19,13 @@ and `n + 0 = n` by computation. Its export (plus dependencies such as `Nat`, `Na
 `HAdd`, `OfNat`) is checked in as [`basic.ndjson`](tests/lean/basic.ndjson); regenerate it with
 [`tests/lean/export.sh`](tests/lean/export.sh).
 
+Two larger targets are checked together with all their `Init` dependencies:
+
+| Target | Export | Needs |
+| --- | --- | --- |
+| [`Funext.lean`](tests/lean/Funext.lean): `(fun n : Nat => n + 0) = id := funext Nat.add_zero` | [`funext.ndjson`](tests/lean/funext.ndjson) (33 decls) | quotients (`funext` is proved with `Quot.sound`) |
+| [`StrDecide.lean`](tests/lean/StrDecide.lean): `"ab" ++ "c" = "abc" := by decide` | [`strdecide.ndjson`](tests/lean/strdecide.ndjson) (413 decls) | `String`/`Char`/`UInt32`/`BitVec`/`Fin`, `Decidable`, structure η, string literal expansion |
+
 > `test06` is a `def`: Lean rejects it as a `theorem` since `(α : Sort u) → α → α` is not a `Prop`.
 
 ## 🧱 Layout
@@ -30,9 +37,10 @@ and `n + 0 = n` by computation. Its export (plus dependencies such as `Nat`, `Na
 | [`kernel/intern.go`](kernel/intern.go) | Generic hash-consing table |
 | [`kernel/env.go`](kernel/env.go) | Environment, declarations, checking axioms/defs/theorems |
 | [`kernel/typechecker.go`](kernel/typechecker.go) | Type inference |
-| [`kernel/whnf.go`](kernel/whnf.go) | Reduction: β, ζ, δ, ι (recursors, incl. K and struct eta), projections, `Nat` literal arithmetic |
-| [`kernel/defeq.go`](kernel/defeq.go) | Definitional equality: lazy δ, proof irrelevance, η, struct η, unit-like types |
+| [`kernel/whnf.go`](kernel/whnf.go) | Reduction: β, ζ, δ, ι (recursors, incl. K and struct eta; `Quot.lift`/`Quot.ind`), projections, `Nat` literal arithmetic, string literal → `String.ofList` expansion |
+| [`kernel/defeq.go`](kernel/defeq.go) | Definitional equality: lazy δ, proof irrelevance, η, struct η, string literal expansion, unit-like types |
 | [`kernel/inductive.go`](kernel/inductive.go) | Inductive types: positivity, universe checks, **recursor generation** |
+| [`kernel/quot.go`](kernel/quot.go) | Quotients: `Quot`, `Quot.mk`, `Quot.lift`, `Quot.ind` with kernel-built types, and their reduction |
 | [`export/export.go`](export/export.go) | NDJSON parser |
 
 ## ⚡ Design notes
@@ -47,6 +55,8 @@ and `n + 0 = n` by computation. Its export (plus dependencies such as `Nat`, `Na
 
 The exporter's recursors are not trusted: nael generates each recursor and its
 reduction rules itself and rejects the declaration if the exported ones differ.
+Likewise the types of the four quotient constants are built by nael (after checking that `Eq`
+has the expected shape) and the exported ones must match them.
 
 ## 🌙 MoonBit port
 
@@ -96,6 +106,5 @@ come out longer.
 ## 🚧 Not yet supported
 
 - Mutual and nested inductive types
-- Quotients (`Quot`)
-- String literal ↔ `String.mk` conversion
+- Quotients and string literal expansion in the MoonBit port (Go only for now)
 - Unsafe declarations (rejected)

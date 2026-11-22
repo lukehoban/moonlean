@@ -88,7 +88,11 @@ func (tc *TypeChecker) unfoldDefinition(e Expr) (Expr, bool) {
 
 // reduceProj reduces `(C params fields).i` to the i-th field.
 func (tc *TypeChecker) reduceProj(p *Proj) (Expr, bool) {
-	c, args := appHeadConst(tc.whnf(p.Struct))
+	s := tc.whnf(p.Struct)
+	if lit, ok := s.(*StrLit); ok {
+		s = tc.whnf(strLitToCtor(lit))
+	}
+	c, args := appHeadConst(s)
 	if c == nil {
 		return nil, false
 	}
@@ -104,13 +108,17 @@ func (tc *TypeChecker) reduceProj(p *Proj) (Expr, bool) {
 }
 
 // reduceRec performs iota reduction: a recursor applied to a constructor
-// application computes by the matching recursor rule.
+// application computes by the matching recursor rule. Quot.lift and Quot.ind
+// reduce on Quot.mk in the same way.
 func (tc *TypeChecker) reduceRec(f Expr, args []Expr) (Expr, bool) {
 	c, ok := f.(*Const)
 	if !ok {
 		return nil, false
 	}
 	info, ok := tc.env.Get(c.Name)
+	if ok && info.Kind == KindQuot {
+		return tc.reduceQuot(info.Quot, args)
+	}
 	if !ok || info.Kind != KindRecursor || len(info.LevelParams) != len(c.Levels) {
 		return nil, false
 	}
@@ -126,6 +134,8 @@ func (tc *TypeChecker) reduceRec(f Expr, args []Expr) (Expr, bool) {
 	major = tc.whnf(major)
 	if n, ok := major.(*NatLit); ok {
 		major = natLitToCtor(n)
+	} else if s, ok := major.(*StrLit); ok {
+		major = tc.whnf(strLitToCtor(s))
 	} else {
 		major = tc.toCtorWhenStructure(rec.Inductive, major)
 	}
@@ -186,6 +196,19 @@ func (tc *TypeChecker) toCtorWhenStructure(indName Name, e Expr) Expr {
 		r = NewApp(r, NewProj(indName, i, e))
 	}
 	return r
+}
+
+// strLitToCtor expands a string literal into `String.ofList [Char.ofNat c, ...]`
+// with one Nat literal per Unicode code point. (Lean: string_lit_to_constructor.)
+func strLitToCtor(s *StrLit) Expr {
+	char := NewConst("Char", nil)
+	cons := NewApp(NewConst("List.cons", []Level{Zero}), char)
+	r := NewApp(NewConst("List.nil", []Level{Zero}), char)
+	cs := []rune(s.Val)
+	for i := len(cs) - 1; i >= 0; i-- {
+		r = mkApps(cons, NewApp(NewConst("Char.ofNat", nil), NewNatLit(big.NewInt(int64(cs[i])))), r)
+	}
+	return NewApp(NewConst("String.ofList", nil), r)
 }
 
 // ---------------------------------------------------------------------------
