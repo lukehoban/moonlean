@@ -66,28 +66,71 @@ func isDefEqBinders[B binder](tc *TypeChecker, t, s Expr) bool {
 	}
 }
 
+// isDefEqCore is the slow path: reduce both sides step by step and compare.
 func (tc *TypeChecker) isDefEqCore(t, s Expr) bool {
 	t, s = tc.whnfCore(t), tc.whnfCore(s)
 	if r, ok := tc.quickIsDefEq(t, s); ok {
 		return r
 	}
-
 	// Proof irrelevance: any two proofs of the same proposition are equal.
 	if r, ok := tc.isDefEqProofIrrel(t, s); ok {
 		return r
 	}
-
 	if r, ok := tc.isDefEqNat(t, s); ok {
 		return r
 	}
-	t, s, r, ok := tc.lazyDeltaReduction(t, s)
-	if ok {
-		return r
+	return tc.lazyDeltaReduction(t, s)
+}
+
+func (tc *TypeChecker) isDefEqProofIrrel(t, s Expr) (r, ok bool) {
+	tt := tc.inferType(t)
+	if !tc.isProp(tt) {
+		return false, false
 	}
+	return tc.IsDefEq(tt, tc.inferType(s)), true
+}
+
+// lazyDeltaReduction unfolds definitions step by step, always unfolding the
+// side with the greater definitional height first, until the two sides are
+// decided equal or neither can be unfolded further.
+func (tc *TypeChecker) lazyDeltaReduction(t, s Expr) bool {
+	for {
+		if v, ok := tc.reduceNat(t); ok {
+			return tc.IsDefEq(v, s)
+		}
+		if v, ok := tc.reduceNat(s); ok {
+			return tc.IsDefEq(t, v)
+		}
+		dt, ds := tc.deltaInfo(t), tc.deltaInfo(s)
+		switch {
+		case dt == nil && ds == nil:
+			return tc.isDefEqUnfolded(t, s)
+		case ds == nil || (dt != nil && dt.Hints.rank() > ds.Hints.rank()):
+			t = tc.unfold(t)
+		case dt == nil || ds.Hints.rank() > dt.Hints.rank():
+			s = tc.unfold(s)
+		default:
+			// Same height. If it is the same definition, try the arguments first.
+			if dt == ds {
+				tc1, targs := appHeadConst(t)
+				sc1, sargs := appHeadConst(s)
+				if levelsEqual(tc1.Levels, sc1.Levels) && tc.isDefEqArgs(targs, sargs) {
+					return true
+				}
+			}
+			t, s = tc.unfold(t), tc.unfold(s)
+		}
+		if r, ok := tc.quickIsDefEq(t, s); ok {
+			return r
+		}
+	}
+}
+
+// isDefEqUnfolded compares two terms in whnf whose heads cannot be unfolded.
+func (tc *TypeChecker) isDefEqUnfolded(t, s Expr) bool {
 	if r, ok := tc.isDefEqNat(t, s); ok {
 		return r
 	}
-
 	switch t := t.(type) {
 	case *Const:
 		if s, ok := s.(*Const); ok && t.Name == s.Name && levelsEqual(t.Levels, s.Levels) {
@@ -102,55 +145,10 @@ func (tc *TypeChecker) isDefEqCore(t, s Expr) bool {
 			return true
 		}
 	}
-
 	return tc.isDefEqApp(t, s) ||
 		tc.tryEtaExpansion(t, s) || tc.tryEtaExpansion(s, t) ||
 		tc.tryEtaStruct(t, s) || tc.tryEtaStruct(s, t) ||
 		tc.isDefEqUnitLike(t, s)
-}
-
-func (tc *TypeChecker) isDefEqProofIrrel(t, s Expr) (r, ok bool) {
-	tt := tc.inferType(t)
-	if !tc.isProp(tt) {
-		return false, false
-	}
-	return tc.IsDefEq(tt, tc.inferType(s)), true
-}
-
-// lazyDeltaReduction unfolds definitions step by step, always unfolding the
-// side with the greater definitional height first, until the two sides are
-// decided equal or neither can be unfolded further.
-func (tc *TypeChecker) lazyDeltaReduction(t, s Expr) (Expr, Expr, bool, bool) {
-	for {
-		if v, ok := tc.reduceNat(t); ok {
-			return t, s, tc.IsDefEq(v, s), true
-		}
-		if v, ok := tc.reduceNat(s); ok {
-			return t, s, tc.IsDefEq(t, v), true
-		}
-		dt, ds := tc.deltaInfo(t), tc.deltaInfo(s)
-		switch {
-		case dt == nil && ds == nil:
-			return t, s, false, false
-		case ds == nil || (dt != nil && dt.Hints.rank() > ds.Hints.rank()):
-			t = tc.unfold(t)
-		case dt == nil || ds.Hints.rank() > dt.Hints.rank():
-			s = tc.unfold(s)
-		default:
-			// Same height. If it is the same definition, try the arguments first.
-			if dt == ds {
-				tc1, targs := appHeadConst(t)
-				sc1, sargs := appHeadConst(s)
-				if levelsEqual(tc1.Levels, sc1.Levels) && tc.isDefEqArgs(targs, sargs) {
-					return t, s, true, true
-				}
-			}
-			t, s = tc.unfold(t), tc.unfold(s)
-		}
-		if r, ok := tc.quickIsDefEq(t, s); ok {
-			return t, s, r, true
-		}
-	}
 }
 
 func (tc *TypeChecker) unfold(e Expr) Expr {

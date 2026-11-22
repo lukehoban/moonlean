@@ -66,14 +66,7 @@ func (tc *TypeChecker) infer(e Expr, inferOnly bool) Expr {
 	case *Pi:
 		t = tc.inferPi(e, inferOnly)
 	case *Let:
-		if !inferOnly {
-			tc.ensureSort(tc.infer(e.Type, false))
-			vt := tc.infer(e.Value, false)
-			if !tc.IsDefEq(vt, e.Type) {
-				fail("let value has type %s but is expected to have type %s", ExprString(vt), ExprString(e.Type))
-			}
-		}
-		t = tc.infer(Instantiate(e.Body, e.Value), inferOnly) // zeta
+		t = tc.inferLet(e, inferOnly)
 	case *NatLit:
 		t = tc.literalType("Nat")
 	case *StrLit:
@@ -122,29 +115,50 @@ func (tc *TypeChecker) inferConst(e *Const, inferOnly bool) Expr {
 	return tc.env.instantiate(info, e, false)
 }
 
-// inferApp infers `f a1 ... an`. Consecutive Pi binders of f's type are
-// consumed syntactically and instantiated together; whnf is only needed when
-// the type is not already a Pi. (Lean: infer_app.)
+// inferApp infers `f a1 ... an`, checking each argument against the
+// expected domain unless inferOnly. (Lean: infer_app.)
 func (tc *TypeChecker) inferApp(e *App, inferOnly bool) Expr {
 	f, args := getAppArgs(e)
-	ft := tc.infer(f, inferOnly)
-	j := 0 // ft's loose bound variables refer to args[j:i]
-	for i, a := range args {
-		pi, ok := ft.(*Pi)
-		if !ok {
-			ft, j = instantiateRev(ft, args[j:i]), i
-			pi = tc.ensurePi(ft)
-		}
-		if !inferOnly {
-			at, dom := tc.infer(a, false), instantiateRev(pi.Type, args[j:i])
-			if !tc.IsDefEq(at, dom) {
+	var check func(a, dom Expr)
+	if !inferOnly {
+		check = func(a, dom Expr) {
+			if at := tc.infer(a, false); !tc.IsDefEq(at, dom) {
 				fail("application type mismatch: argument\n  %s\nhas type\n  %s\nbut is expected to have type\n  %s",
 					ExprString(a), ExprString(at), ExprString(dom))
 			}
 		}
-		ft = pi.Body
 	}
-	return instantiateRev(ft, args[j:])
+	return tc.instantiatePis(tc.infer(f, inferOnly), args, check)
+}
+
+// instantiatePis instantiates the leading Pi binders of t with args, calling
+// check (if non-nil) on each argument and its expected type. Consecutive Pis
+// are consumed syntactically and substituted together; whnf is only used
+// when t is not already a Pi.
+func (tc *TypeChecker) instantiatePis(t Expr, args []Expr, check func(a, dom Expr)) Expr {
+	j := 0 // t's loose bound variables refer to args[j:i]
+	for i, a := range args {
+		pi, ok := t.(*Pi)
+		if !ok {
+			t, j = instantiateRev(t, args[j:i]), i
+			pi = tc.ensurePi(t)
+		}
+		if check != nil {
+			check(a, instantiateRev(pi.Type, args[j:i]))
+		}
+		t = pi.Body
+	}
+	return instantiateRev(t, args[j:])
+}
+
+func (tc *TypeChecker) inferLet(e *Let, inferOnly bool) Expr {
+	if !inferOnly {
+		tc.ensureSort(tc.infer(e.Type, false))
+		if vt := tc.infer(e.Value, false); !tc.IsDefEq(vt, e.Type) {
+			fail("let value has type %s but is expected to have type %s", ExprString(vt), ExprString(e.Type))
+		}
+	}
+	return tc.infer(Instantiate(e.Body, e.Value), inferOnly) // zeta
 }
 
 // openBinders opens the leading binders of e of type B (Lam or Pi), calling
@@ -202,7 +216,7 @@ func (tc *TypeChecker) inferProj(e *Proj, inferOnly bool) Expr {
 	}
 	isPropType := tc.isProp(st)
 	t := InstantiateLevelParams(ctor.Type, ctor.LevelParams, head.Levels)
-	t = tc.instantiatePis(t, args)
+	t = tc.instantiatePis(t, args, nil)
 	for i := 0; i < e.Idx; i++ {
 		pi := tc.ensurePi(t)
 		if pi.Body.meta().bvarRange > 0 && isPropType && !tc.isProp(pi.Type) {
@@ -230,20 +244,6 @@ func (env *Environment) structureLike(n Name) (ind, ctor *ConstantInfo) {
 	}
 	ctor, _ = env.Get(i.Ctors[0])
 	return ind, ctor
-}
-
-// instantiatePis instantiates the leading Pi binders of t with args.
-func (tc *TypeChecker) instantiatePis(t Expr, args []Expr) Expr {
-	j := 0
-	for i := range args {
-		pi, ok := t.(*Pi)
-		if !ok {
-			t, j = instantiateRev(t, args[j:i]), i
-			pi = tc.ensurePi(t)
-		}
-		t = pi.Body
-	}
-	return instantiateRev(t, args[j:])
 }
 
 func (tc *TypeChecker) ensureSort(t Expr) Level {

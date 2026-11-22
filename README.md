@@ -27,6 +27,7 @@ and `n + 0 = n` by computation. Its export (plus dependencies such as `Nat`, `Na
 | --- | --- |
 | [`kernel/level.go`](kernel/level.go) | Universe levels; `≤`/`=` decided by case-splitting on `imax` |
 | [`kernel/expr.go`](kernel/expr.go) | Hash-consed expressions, instantiate/abstract (locally nameless) |
+| [`kernel/intern.go`](kernel/intern.go) | Generic hash-consing table |
 | [`kernel/env.go`](kernel/env.go) | Environment, declarations, checking axioms/defs/theorems |
 | [`kernel/typechecker.go`](kernel/typechecker.go) | Type inference |
 | [`kernel/whnf.go`](kernel/whnf.go) | Reduction: β, ζ, δ, ι (recursors, incl. K and struct eta), projections, `Nat` literal arithmetic |

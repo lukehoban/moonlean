@@ -24,21 +24,10 @@ func (tc *TypeChecker) whnfCore(e Expr) Expr {
 	case *App:
 		f0, args := getAppArgs(e)
 		f := tc.whnfCore(f0)
-		if _, ok := f.(*Lam); ok {
-			// beta: consume as many arguments as there are lambdas, then
-			// substitute them all at once
-			i, body := 0, f
-			for l, ok := body.(*Lam); ok && i < len(args); l, ok = body.(*Lam) {
-				body = l.Body
-				i++
-			}
-			r = tc.whnfCore(mkApps(instantiateRev(body, args[:i]), args[i:]...))
-		} else if c, ok := f.(*Const); ok {
-			if v, ok := tc.reduceRec(c, args); ok {
-				r = tc.whnfCore(v)
-			} else if f != f0 {
-				r = mkApps(f, args...)
-			}
+		if _, isLam := f.(*Lam); isLam {
+			r = tc.whnfCore(beta(f, args))
+		} else if v, ok := tc.reduceRec(f, args); ok {
+			r = tc.whnfCore(v)
 		} else if f != f0 {
 			r = mkApps(f, args...)
 		}
@@ -116,7 +105,11 @@ func (tc *TypeChecker) reduceProj(p *Proj) (Expr, bool) {
 
 // reduceRec performs iota reduction: a recursor applied to a constructor
 // application computes by the matching recursor rule.
-func (tc *TypeChecker) reduceRec(c *Const, args []Expr) (Expr, bool) {
+func (tc *TypeChecker) reduceRec(f Expr, args []Expr) (Expr, bool) {
+	c, ok := f.(*Const)
+	if !ok {
+		return nil, false
+	}
 	info, ok := tc.env.Get(c.Name)
 	if !ok || info.Kind != KindRecursor || len(info.LevelParams) != len(c.Levels) {
 		return nil, false
@@ -213,52 +206,61 @@ func boolConst(b bool) Expr {
 	return NewConst("Bool.false", nil)
 }
 
-var natBinOps = map[Name]func(a, b *big.Int) (Expr, bool){
-	"Nat.add": func(a, b *big.Int) (Expr, bool) { return NewNatLit(new(big.Int).Add(a, b)), true },
-	"Nat.sub": func(a, b *big.Int) (Expr, bool) {
-		r := new(big.Int).Sub(a, b)
-		if r.Sign() < 0 {
-			r.SetInt64(0)
+// maxNatExp bounds exponents and shift amounts, so a single step cannot
+// produce an enormous number.
+const maxNatExp = 1 << 24
+
+// natArith maps binary Nat operations to their implementation on literals.
+// A nil result means "do not reduce".
+var natArith = map[Name]func(a, b *big.Int) *big.Int{
+	"Nat.add": func(a, b *big.Int) *big.Int { return new(big.Int).Add(a, b) },
+	"Nat.sub": func(a, b *big.Int) *big.Int {
+		if a.Cmp(b) < 0 {
+			return new(big.Int)
 		}
-		return NewNatLit(r), true
+		return new(big.Int).Sub(a, b)
 	},
-	"Nat.mul": func(a, b *big.Int) (Expr, bool) { return NewNatLit(new(big.Int).Mul(a, b)), true },
-	"Nat.div": func(a, b *big.Int) (Expr, bool) {
+	"Nat.mul": func(a, b *big.Int) *big.Int { return new(big.Int).Mul(a, b) },
+	"Nat.div": func(a, b *big.Int) *big.Int {
 		if b.Sign() == 0 {
-			return NewNatLit(new(big.Int)), true
+			return new(big.Int)
 		}
-		return NewNatLit(new(big.Int).Quo(a, b)), true
+		return new(big.Int).Quo(a, b)
 	},
-	"Nat.mod": func(a, b *big.Int) (Expr, bool) {
+	"Nat.mod": func(a, b *big.Int) *big.Int {
 		if b.Sign() == 0 {
-			return NewNatLit(a), true
+			return a
 		}
-		return NewNatLit(new(big.Int).Rem(a, b)), true
+		return new(big.Int).Rem(a, b)
 	},
-	"Nat.gcd": func(a, b *big.Int) (Expr, bool) { return NewNatLit(new(big.Int).GCD(nil, nil, a, b)), true },
-	"Nat.pow": func(a, b *big.Int) (Expr, bool) {
-		if b.BitLen() > 24 {
-			return nil, false
+	"Nat.gcd":  func(a, b *big.Int) *big.Int { return new(big.Int).GCD(nil, nil, a, b) },
+	"Nat.land": func(a, b *big.Int) *big.Int { return new(big.Int).And(a, b) },
+	"Nat.lor":  func(a, b *big.Int) *big.Int { return new(big.Int).Or(a, b) },
+	"Nat.xor":  func(a, b *big.Int) *big.Int { return new(big.Int).Xor(a, b) },
+	"Nat.pow": func(a, b *big.Int) *big.Int {
+		if b.Cmp(big.NewInt(maxNatExp)) >= 0 {
+			return nil
 		}
-		return NewNatLit(new(big.Int).Exp(a, b, nil)), true
+		return new(big.Int).Exp(a, b, nil)
 	},
-	"Nat.land": func(a, b *big.Int) (Expr, bool) { return NewNatLit(new(big.Int).And(a, b)), true },
-	"Nat.lor":  func(a, b *big.Int) (Expr, bool) { return NewNatLit(new(big.Int).Or(a, b)), true },
-	"Nat.xor":  func(a, b *big.Int) (Expr, bool) { return NewNatLit(new(big.Int).Xor(a, b)), true },
-	"Nat.shiftLeft": func(a, b *big.Int) (Expr, bool) {
-		if b.BitLen() > 24 {
-			return nil, false
+	"Nat.shiftLeft": func(a, b *big.Int) *big.Int {
+		if b.Cmp(big.NewInt(maxNatExp)) >= 0 {
+			return nil
 		}
-		return NewNatLit(new(big.Int).Lsh(a, uint(b.Uint64()))), true
+		return new(big.Int).Lsh(a, uint(b.Uint64()))
 	},
-	"Nat.shiftRight": func(a, b *big.Int) (Expr, bool) {
-		if b.BitLen() > 24 {
-			return NewNatLit(new(big.Int)), true
+	"Nat.shiftRight": func(a, b *big.Int) *big.Int {
+		if b.Cmp(big.NewInt(maxNatExp)) >= 0 {
+			return new(big.Int)
 		}
-		return NewNatLit(new(big.Int).Rsh(a, uint(b.Uint64()))), true
+		return new(big.Int).Rsh(a, uint(b.Uint64()))
 	},
-	"Nat.beq": func(a, b *big.Int) (Expr, bool) { return boolConst(a.Cmp(b) == 0), true },
-	"Nat.ble": func(a, b *big.Int) (Expr, bool) { return boolConst(a.Cmp(b) <= 0), true },
+}
+
+// natCompare maps binary Nat predicates (returning Bool) to their meaning.
+var natCompare = map[Name]func(a, b *big.Int) bool{
+	"Nat.beq": func(a, b *big.Int) bool { return a.Cmp(b) == 0 },
+	"Nat.ble": func(a, b *big.Int) bool { return a.Cmp(b) <= 0 },
 }
 
 // reduceNat evaluates Nat.succ and binary Nat operations on literals.
@@ -280,14 +282,21 @@ func (tc *TypeChecker) reduceNat(e Expr) (Expr, bool) {
 			return NewNatLit(big.NewInt(int64(max(a.Val.BitLen()-1, 0)))), true
 		}
 	case len(args) == 2:
-		op, ok := natBinOps[c.Name]
-		if !ok {
+		arith, isArith := natArith[c.Name]
+		cmp, isCmp := natCompare[c.Name]
+		if !isArith && !isCmp {
 			return nil, false
 		}
 		a, ok1 := tc.whnf(args[0]).(*NatLit)
 		b, ok2 := tc.whnf(args[1]).(*NatLit)
-		if ok1 && ok2 {
-			return op(a.Val, b.Val)
+		switch {
+		case !ok1 || !ok2:
+		case isCmp:
+			return boolConst(cmp(a.Val, b.Val)), true
+		default:
+			if v := arith(a.Val, b.Val); v != nil {
+				return NewNatLit(v), true
+			}
 		}
 	}
 	return nil, false

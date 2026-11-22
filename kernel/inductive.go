@@ -1,6 +1,9 @@
 package kernel
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // addInductive checks an inductive type and its constructors, generates the
 // recursor, and checks that the exporter's recursor agrees with it.
@@ -92,9 +95,10 @@ func namesEqual(a, b []Name) bool {
 	return true
 }
 
-func (ic *inductiveChecker) levels() []Level {
-	ls := make([]Level, len(ic.ind.LevelParams))
-	for i, n := range ic.ind.LevelParams {
+// paramLevels returns the universe parameters names as levels.
+func paramLevels(names []Name) []Level {
+	ls := make([]Level, len(names))
+	for i, n := range names {
 		ls[i] = Param(n)
 	}
 	return ls
@@ -249,6 +253,9 @@ type recField struct {
 	indices []Expr
 }
 
+// app is the recursive occurrence `b xs`.
+func (r recField) app() Expr { return mkApps(r.field, fvarsToExprs(r.xs)...) }
+
 func (ic *inductiveChecker) recFields(c ctorInfo) []recField {
 	tc := ic.tc
 	var rs []recField
@@ -303,12 +310,12 @@ func (ic *inductiveChecker) mkRecursor(claimed RecursorDecl) *ConstantInfo {
 			}
 		}
 		elimLevel = Param(u)
-		recLevelParams = append([]Name{u}, ind.LevelParams...)
+		recLevelParams = slices.Concat([]Name{u}, ind.LevelParams)
 	}
 	params := fvarsToExprs(ic.params)
 
 	// motive : Π (indices) (t : I params indices), Sort elimLevel
-	ty := tc.instantiatePis(ind.Type, params)
+	ty := tc.instantiatePis(ind.Type, params, nil)
 	var indices []*FVar
 	for i := 0; i < ind.NumIndices; i++ {
 		pi := tc.ensurePi(ty)
@@ -316,9 +323,10 @@ func (ic *inductiveChecker) mkRecursor(claimed RecursorDecl) *ConstantInfo {
 		indices = append(indices, fv)
 		ty = Instantiate(pi.Body, fv)
 	}
-	indApp := mkApps(NewConst(ind.Name, ic.levels()), append(params, fvarsToExprs(indices)...)...)
+	indLevels := paramLevels(ind.LevelParams)
+	indApp := mkApps(NewConst(ind.Name, indLevels), slices.Concat(params, fvarsToExprs(indices))...)
 	major := tc.newFVar("t", indApp, BinderDefault)
-	motive := tc.newFVar("motive", mkPi(append(indices, major), NewSort(elimLevel)), BinderImplicit)
+	motive := tc.newFVar("motive", mkPi(slices.Concat(indices, []*FVar{major}), NewSort(elimLevel)), BinderImplicit)
 
 	// One minor premise per constructor.
 	var minors []*FVar
@@ -328,32 +336,29 @@ func (ic *inductiveChecker) mkRecursor(claimed RecursorDecl) *ConstantInfo {
 		recFields = append(recFields, rfs)
 		var ihs []*FVar
 		for _, r := range rfs {
-			ihType := mkPi(r.xs, mkApps(motive, append(r.indices, mkApps(r.field, fvarsToExprs(r.xs)...))...))
+			ihType := mkPi(r.xs, mkApps(motive, slices.Concat(r.indices, []Expr{r.app()})...))
 			ihs = append(ihs, tc.newFVar(r.field.Name+"_ih", ihType, BinderDefault))
 		}
-		ctorApp := mkApps(NewConst(c.name, ic.levels()), append(params, fvarsToExprs(c.fields)...)...)
-		minorType := mkPi(append(c.fields, ihs...), mkApps(motive, append(c.resultIndices, ctorApp)...))
+		ctorApp := mkApps(NewConst(c.name, indLevels), slices.Concat(params, fvarsToExprs(c.fields))...)
+		minorType := mkPi(slices.Concat(c.fields, ihs), mkApps(motive, slices.Concat(c.resultIndices, []Expr{ctorApp})...))
 		minorName := c.name[strings.LastIndex(string(c.name), ".")+1:]
 		minors = append(minors, tc.newFVar(minorName, minorType, BinderDefault))
 	}
 
-	prefix := append(append(append([]*FVar{}, ic.params...), motive), minors...)
-	recType := mkPi(append(append(prefix, indices...), major), mkApps(motive, append(fvarsToExprs(indices), major)...))
+	// prefix = params, motive, minors: the arguments shared by every rule.
+	prefix := slices.Concat(ic.params, []*FVar{motive}, minors)
+	recType := mkPi(slices.Concat(prefix, indices, []*FVar{major}),
+		mkApps(motive, slices.Concat(fvarsToExprs(indices), []Expr{major})...))
 
-	recLevels := make([]Level, len(recLevelParams))
-	for i, n := range recLevelParams {
-		recLevels[i] = Param(n)
-	}
-	recConst := NewConst(recName, recLevels)
+	recConst := NewConst(recName, paramLevels(recLevelParams))
 	var rules []RecursorRule
 	for i, c := range ic.ctors {
 		var ihVals []Expr
 		for _, r := range recFields[i] {
-			recArgs := append(append(fvarsToExprs(prefix), r.indices...), mkApps(r.field, fvarsToExprs(r.xs)...))
+			recArgs := slices.Concat(fvarsToExprs(prefix), r.indices, []Expr{r.app()})
 			ihVals = append(ihVals, mkLam(r.xs, mkApps(recConst, recArgs...)))
 		}
-		rhs := mkLam(append(append([]*FVar{}, prefix...), c.fields...),
-			mkApps(minors[i], append(fvarsToExprs(c.fields), ihVals...)...))
+		rhs := mkLam(slices.Concat(prefix, c.fields), mkApps(minors[i], slices.Concat(fvarsToExprs(c.fields), ihVals)...))
 		rules = append(rules, RecursorRule{Ctor: c.name, NumFields: len(c.fields), RHS: rhs})
 	}
 

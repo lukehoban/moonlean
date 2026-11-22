@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
-	"sync"
 )
 
 // Name is a hierarchical Lean name, stored in its dotted form ("Nat.add").
@@ -134,28 +133,6 @@ func binderMeta(ty, body Expr) exprMeta {
 // ---------------------------------------------------------------------------
 // Hash-consing
 
-// internTable maps a node's shallow key (its children, which are already
-// interned, plus its own data) to the unique node with that key. Tables are
-// global and never shrink, which is fine for a one-shot checker.
-type internTable[K comparable, V any] struct {
-	mu sync.Mutex
-	m  map[K]V
-}
-
-func (t *internTable[K, V]) get(k K, mk func() V) V {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if v, ok := t.m[k]; ok {
-		return v
-	}
-	if t.m == nil {
-		t.m = map[K]V{}
-	}
-	v := mk()
-	t.m[k] = v
-	return v
-}
-
 type constKey struct {
 	name   Name
 	levels string // level ids, 4 bytes each
@@ -261,6 +238,17 @@ func mkApps(f Expr, args ...Expr) Expr {
 		f = NewApp(f, a)
 	}
 	return f
+}
+
+// beta applies the lambda f to args: as many arguments as there are leading
+// lambdas are substituted at once, and the rest are reapplied.
+func beta(f Expr, args []Expr) Expr {
+	i := 0
+	for l, ok := f.(*Lam); ok && i < len(args); l, ok = f.(*Lam) {
+		f = l.Body
+		i++
+	}
+	return mkApps(instantiateRev(f, args[:i]), args[i:]...)
 }
 
 // getAppArgs splits `f a1 ... an` into f and [a1, ..., an].

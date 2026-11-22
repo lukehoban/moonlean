@@ -2,18 +2,23 @@ package kernel
 
 import (
 	"fmt"
-	"sync"
+	"sync/atomic"
 )
 
 // Level is a universe level: 0 | succ l | max l1 l2 | imax l1 l2 | u
 //
-// Levels are hash-consed: the constructors below return the same pointer for
-// structurally equal levels, so syntactic equality is pointer equality.
+// Levels are hash-consed (see intern.go), so syntactic equality is pointer
+// equality.
 type Level interface{ id() uint32 }
 
-type levelNode struct{ uid uint32 } // unique id, used in Const intern keys
+// levelNode gives each level a unique id, used to key interned Consts.
+type levelNode struct{ uid uint32 }
 
 func (n *levelNode) id() uint32 { return n.uid }
+
+var nextLevelID atomic.Uint32
+
+func newLevelNode() levelNode { return levelNode{nextLevelID.Add(1)} }
 
 type LevelZero struct{ levelNode }
 type LevelSucc struct {
@@ -33,57 +38,30 @@ type LevelParam struct {
 	Name Name
 }
 
-type levelKind uint8
-
-const (
-	levelZero levelKind = iota
-	levelSucc
-	levelMax
-	levelIMax
-	levelParam
+var (
+	succs  internTable[Level, *LevelSucc]
+	maxes  internTable[[2]Level, *LevelMax]
+	imaxes internTable[[2]Level, *LevelIMax]
+	params internTable[Name, *LevelParam]
 )
 
-type levelKey struct {
-	kind levelKind
-	l, r Level
-	name Name
+var Zero Level = &LevelZero{newLevelNode()}
+
+func Succ(l Level) Level {
+	return succs.get(l, func() *LevelSucc { return &LevelSucc{newLevelNode(), l} })
 }
 
-var levelTable = struct {
-	sync.Mutex
-	m map[levelKey]Level
-}{m: map[levelKey]Level{}}
-
-func internLevel(k levelKey) Level {
-	levelTable.Lock()
-	defer levelTable.Unlock()
-	if l, ok := levelTable.m[k]; ok {
-		return l
-	}
-	n := levelNode{uint32(len(levelTable.m) + 1)}
-	var l Level
-	switch k.kind {
-	case levelZero:
-		l = &LevelZero{n}
-	case levelSucc:
-		l = &LevelSucc{n, k.l}
-	case levelMax:
-		l = &LevelMax{n, k.l, k.r}
-	case levelIMax:
-		l = &LevelIMax{n, k.l, k.r}
-	case levelParam:
-		l = &LevelParam{n, k.name}
-	}
-	levelTable.m[k] = l
-	return l
+func Max(l, r Level) Level {
+	return maxes.get([2]Level{l, r}, func() *LevelMax { return &LevelMax{newLevelNode(), l, r} })
 }
 
-var Zero = internLevel(levelKey{kind: levelZero})
+func IMax(l, r Level) Level {
+	return imaxes.get([2]Level{l, r}, func() *LevelIMax { return &LevelIMax{newLevelNode(), l, r} })
+}
 
-func Succ(l Level) Level    { return internLevel(levelKey{kind: levelSucc, l: l}) }
-func Max(l, r Level) Level  { return internLevel(levelKey{kind: levelMax, l: l, r: r}) }
-func IMax(l, r Level) Level { return internLevel(levelKey{kind: levelIMax, l: l, r: r}) }
-func Param(n Name) Level    { return internLevel(levelKey{kind: levelParam, name: n}) }
+func Param(n Name) Level {
+	return params.get(n, func() *LevelParam { return &LevelParam{newLevelNode(), n} })
+}
 
 func isZeroLevel(l Level) bool { return l == Zero }
 
