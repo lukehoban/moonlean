@@ -63,8 +63,10 @@ type ConstantInfo struct {
 
 type InductiveInfo struct {
 	NumParams, NumIndices int
+	All                   []Name // the types of the (mutual) declaration
 	Ctors                 []Name
-	IsRec                 bool
+	NumNested             int // auxiliary types used for nested occurrences
+	IsRec, IsReflexive    bool
 }
 
 type ConstructorInfo struct {
@@ -73,7 +75,7 @@ type ConstructorInfo struct {
 }
 
 type RecursorInfo struct {
-	Inductive                                    Name
+	Inductive                                    Name // the type of the major premise
 	NumParams, NumIndices, NumMotives, NumMinors int
 	Rules                                        []RecursorRule
 	K                                            bool // supports K-like reduction (e.g. Eq.rec)
@@ -120,9 +122,10 @@ type OpaqueDecl struct {
 	Type, Value Expr
 }
 
-// InductiveDecl is an inductive type with its constructors, plus the
-// recursor as claimed by the exporter. The kernel regenerates the recursor
-// itself and only accepts the declaration if the claimed one matches.
+// InductiveDecl is a (possibly mutual or nested) group of inductive types
+// with their constructors, plus the recursors as claimed by the exporter. The
+// kernel regenerates the recursors itself and only accepts the declaration if
+// the claimed ones match.
 type InductiveDecl struct {
 	Types []InductiveType
 	Ctors []ConstructorDecl

@@ -95,11 +95,18 @@ func (tc *TypeChecker) isDefEqProofIrrel(t, s Expr) (r, ok bool) {
 // decided equal or neither can be unfolded further.
 func (tc *TypeChecker) lazyDeltaReduction(t, s Expr) bool {
 	for {
-		if v, ok := tc.reduceNat(t); ok {
-			return tc.IsDefEq(v, s)
+		if r, ok := tc.isDefEqNat(t, s); ok {
+			return r
 		}
-		if v, ok := tc.reduceNat(s); ok {
-			return tc.IsDefEq(t, v)
+		// Like Lean, only evaluate closed Nat terms here: with free variables,
+		// evaluating e.g. the argument of `Nat.succ` could recurse very deeply.
+		if !t.meta().hasFVar && !s.meta().hasFVar {
+			if v, ok := tc.reduceNat(t); ok {
+				return tc.IsDefEq(v, s)
+			}
+			if v, ok := tc.reduceNat(s); ok {
+				return tc.IsDefEq(t, v)
+			}
 		}
 		dt, ds := tc.deltaInfo(t), tc.deltaInfo(s)
 		switch {
