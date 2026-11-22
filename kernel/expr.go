@@ -415,16 +415,14 @@ func fvarsToExprs(fvs []*FVar) []Expr {
 	return es
 }
 
-// occursConst reports whether constant n appears in e.
-func occursConst(n Name, e Expr) bool {
+// findExpr reports whether some subterm of e satisfies pred.
+func findExpr(e Expr, pred func(Expr) bool) bool {
 	found := false
 	rewrite(e, func(e Expr, _ int) (Expr, bool) {
 		if found {
 			return e, true
 		}
-		if c, ok := e.(*Const); ok && c.Name == n {
-			found = true
-		}
+		found = pred(e)
 		return nil, false
 	})
 	return found

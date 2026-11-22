@@ -141,7 +141,7 @@ func TestRejects(t *testing.T) {
 					Type: pi("f", pi("x", k.NewConst("Bad", nil), prop), k.NewConst("Bad", nil))}},
 				Recs: []k.RecursorDecl{{Name: "Bad.rec"}},
 			},
-			"non-positive",
+			"non positive",
 		},
 	}
 	for _, c := range cases {

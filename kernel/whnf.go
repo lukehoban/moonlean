@@ -297,11 +297,11 @@ func (tc *TypeChecker) reduceNat(e Expr) (Expr, bool) {
 	}
 	switch {
 	case len(args) == 1 && c.Name == "Nat.succ":
-		if a, ok := tc.whnf(args[0]).(*NatLit); ok {
+		if a, ok := tc.whnfNatLit(args[0]); ok {
 			return NewNatLit(new(big.Int).Add(a.Val, big.NewInt(1))), true
 		}
 	case len(args) == 1 && c.Name == "Nat.log2":
-		if a, ok := tc.whnf(args[0]).(*NatLit); ok {
+		if a, ok := tc.whnfNatLit(args[0]); ok {
 			return NewNatLit(big.NewInt(int64(max(a.Val.BitLen()-1, 0)))), true
 		}
 	case len(args) == 2:
@@ -310,8 +310,8 @@ func (tc *TypeChecker) reduceNat(e Expr) (Expr, bool) {
 		if !isArith && !isCmp {
 			return nil, false
 		}
-		a, ok1 := tc.whnf(args[0]).(*NatLit)
-		b, ok2 := tc.whnf(args[1]).(*NatLit)
+		a, ok1 := tc.whnfNatLit(args[0])
+		b, ok2 := tc.whnfNatLit(args[1])
 		switch {
 		case !ok1 || !ok2:
 		case isCmp:
@@ -320,6 +320,19 @@ func (tc *TypeChecker) reduceNat(e Expr) (Expr, bool) {
 			if v := arith(a.Val, b.Val); v != nil {
 				return NewNatLit(v), true
 			}
+		}
+	}
+	return nil, false
+}
+
+// whnfNatLit reduces e to a literal; like Lean, it accepts Nat.zero as 0.
+func (tc *TypeChecker) whnfNatLit(e Expr) (*NatLit, bool) {
+	switch e := tc.whnf(e).(type) {
+	case *NatLit:
+		return e, true
+	case *Const:
+		if e.Name == "Nat.zero" {
+			return NewNatLit(new(big.Int)).(*NatLit), true
 		}
 	}
 	return nil, false
