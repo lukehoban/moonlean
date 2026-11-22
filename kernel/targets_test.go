@@ -202,6 +202,9 @@ func TestRejectsTamperedMutualNested(t *testing.T) {
 		{"mutual.ndjson", "Even", func(t *testing.T, d *k.InductiveDecl) {
 			d.Recs[0].Type, d.Recs[1].Type = d.Recs[1].Type, d.Recs[0].Type
 		}, "has type"},
+		{"mutual.ndjson", "Even", func(t *testing.T, d *k.InductiveDecl) {
+			*findRec(t, d, "Even.rec") = *findRec(t, d, "Odd.rec")
+		}, "duplicate recursor"},
 		{"nested.ndjson", "Tree", func(t *testing.T, d *k.InductiveDecl) {
 			r := findRec(t, d, "Tree.rec_1").Rules
 			r[0].RHS, r[1].RHS = r[1].RHS, r[0].RHS

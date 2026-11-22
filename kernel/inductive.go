@@ -706,11 +706,16 @@ func (env *Environment) checkClaimedInductive(d *InductiveDecl, consts []*Consta
 	if len(d.Recs) != nrecs {
 		fail("expected %d recursors, got %d", nrecs, len(d.Recs))
 	}
+	seen := map[Name]bool{}
 	for _, claimed := range d.Recs {
 		rec, ok := byName[claimed.Name]
 		if !ok || rec.Kind != KindRecursor {
 			fail("unexpected recursor %s", claimed.Name)
 		}
+		if seen[claimed.Name] {
+			fail("duplicate recursor %s", claimed.Name)
+		}
+		seen[claimed.Name] = true
 		env.checkClaimedRecursor(rec, claimed)
 	}
 }
