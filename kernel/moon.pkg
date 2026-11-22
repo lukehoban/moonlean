@@ -1,6 +1,7 @@
 import {
   "moonbitlang/core/bigint",
   "moonbitlang/core/hashmap",
+  "moonbitlang/core/hashset",
 }
 
 warnings = "-implicit_impl_as_method"

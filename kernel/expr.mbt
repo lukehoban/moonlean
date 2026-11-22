@@ -407,20 +407,46 @@ fn mk_binders(
 }
 
 ///|
-/// Whether constant n appears in e.
-fn occurs_const(n : String, e : Expr) -> Bool {
+/// Whether some subterm of e satisfies pred.
+fn find_expr(e : Expr, pred : (Expr) -> Bool) -> Bool {
   let mut found = false
   rewrite(e, (x, _) => {
     if found {
       return Some(x)
     }
-    if x.node is Const(m, _) && m == n {
+    if pred(x) {
       found = true
+      return Some(x)
     }
     None
   })
   |> ignore
   found
+}
+
+///|
+/// Like rewrite, for an f that can fail: the first error stops the traversal
+/// and is raised.
+fn rewrite_raise(
+  e : Expr,
+  f : (Expr, Int32) -> Expr? raise KernelError,
+) -> Expr raise KernelError {
+  let mut err : KernelError? = None
+  let r = rewrite(e, (x, depth) => {
+    if err is Some(_) {
+      return Some(x)
+    }
+    f(x, depth) catch {
+      e => {
+        err = Some(e)
+        Some(x)
+      }
+    }
+  })
+  if err is Some(e) {
+    raise e
+  }
+  r
 }
 
 ///|
