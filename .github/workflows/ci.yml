@@ -54,13 +54,16 @@ jobs:
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
       - name: Version
         run: moon version --all
+      - name: Fetch registry index
+        run: moon update
       - name: Test (js)
         run: moon test --target js
       - name: Test (native)
         if: ${{ !cancelled() }}
-        # Non-blocking until the port's extern "js" FFI has native implementations.
-        continue-on-error: true
         run: moon test --target native
+      - name: Test (wasm-gc)
+        if: ${{ !cancelled() }}
+        run: moon test --target wasm-gc
 
   lean-export:
     name: Lean exports up to date

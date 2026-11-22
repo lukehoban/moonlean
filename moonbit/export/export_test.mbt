@@ -1,16 +1,12 @@
 ///|
-extern "js" fn read_file(path : String) -> String =
-  #|(p) => process.getBuiltinModule('fs').readFileSync(p, 'utf8')
-
-///|
-fn load_decls() -> Array[@kernel.Decl] raise {
-  @export.parse(read_file("../tests/lean/basic.ndjson"))
+fn load_decls(file~ : String = "basic.ndjson") -> Array[@kernel.Decl] raise {
+  @export.parse(@fs.read_file_to_string("../tests/lean/\{file}"))
 }
 
 ///|
-fn load_env() -> @kernel.Env raise {
+fn load_env(file~ : String = "basic.ndjson") -> @kernel.Env raise {
   let env = @kernel.Env::new()
-  for d in load_decls() {
+  for d in load_decls(file~) {
     env.add(d)
   }
   env
@@ -286,4 +282,34 @@ test "rejects tampered recursor" {
     env.add(d)
   }
   fail("Nat not found")
+}
+
+///|
+test "quotient and string exports" {
+  assert_true(load_env(file="funext.ndjson").get("funextTarget") is Some(_))
+  let env = load_env(file="strdecide.ndjson")
+  assert_true(env.get("strDecideTarget") is Some(_))
+  // "ab" ++ "c" = s := Eq.refl s
+  let string = @kernel.cnst("String", [])
+  let inst = apps(@kernel.cnst("instHAppendOfAppend", [Zero]), [
+    string,
+    @kernel.cnst("instAppendString", []),
+  ])
+  let lhs = apps(@kernel.cnst("HAppend.hAppend", [Zero, Zero, Zero]), [
+    string,
+    string,
+    string,
+    inst,
+    @kernel.str("ab"),
+    @kernel.str("c"),
+  ])
+  let str_refl = (s : String) => {
+    thm(
+      "refl_\{s}",
+      apps(@kernel.cnst("Eq", [one]), [string, lhs, @kernel.str(s)]),
+      apps(@kernel.cnst("Eq.refl", [one]), [string, @kernel.str(s)]),
+    )
+  }
+  assert_eq(add_error(env, str_refl("abc")), "")
+  assert_true(add_error(env, str_refl("abd")).contains("expected to have type"))
 }

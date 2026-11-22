@@ -232,7 +232,7 @@ fn Parser::parse_expr(
       if s.is_empty() || !s.iter().all(c => c >= '0' && c <= '9') {
         fail("bad natural number literal \{s}")
       }
-      @kernel.nat(@bigint.BigInt::from_string(s))
+      @kernel.nat(try! @string.parse_bigint(s))
     }
     "strVal" => @kernel.str(string(v))
     // Metadata has no logical meaning; keep only the wrapped expression.
@@ -268,8 +268,16 @@ fn Parser::parse_decl(
       )
     "thm" => Single(self.constant(c, Thm(self.expr(at(c, "value")))))
     "opaque" => Single(self.constant(c, Opaque(self.expr(at(c, "value")))))
-    "quot" =>
-      fail("\{self.name(at(c, "name"))}: quotient types are not supported yet")
+    "quot" => {
+      let kind : @kernel.QuotKind = match at(c, "kind") {
+        "type" => QuotType
+        "ctor" => QuotMk
+        "lift" => QuotLift
+        "ind" => QuotInd
+        j => fail("unknown quotient kind \{j.stringify()}")
+      }
+      Single(self.constant(c, Quot(kind)))
+    }
     "inductive" =>
       Inductive(
         self.list(at(c, "types"), Parser::inductive_type),

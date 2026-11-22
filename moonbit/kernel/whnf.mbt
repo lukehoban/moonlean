@@ -94,7 +94,11 @@ fn TypeChecker::reduce_proj(
   idx : Int32,
   s : Expr,
 ) -> Expr? raise KernelError {
-  let (c, args) = self.whnf(s).app_args()
+  let s = match self.whnf(s) {
+    { node: StrLit(lit), .. } => self.whnf(str_lit_to_ctor(lit))
+    s => s
+  }
+  let (c, args) = s.app_args()
   guard c.node is Const(n, _) && self.env.get(n) is Some({ kind: Ctor(cv), .. }) else {
     return None
   }
@@ -103,12 +107,16 @@ fn TypeChecker::reduce_proj(
 
 ///|
 /// Iota reduction: a recursor applied to a constructor application computes
-/// by the matching recursor rule.
+/// by the matching recursor rule. Quot.lift and Quot.ind reduce on Quot.mk in
+/// the same way.
 fn TypeChecker::reduce_rec(
   self : TypeChecker,
   f : Expr,
   args : Array[Expr],
 ) -> Expr? raise KernelError {
+  if f.node is Const(n, _) && self.env.get(n) is Some({ kind: Quot(k), .. }) {
+    return self.reduce_quot(k, args)
+  }
   guard f.node is Const(n, ls) &&
     self.env.get(n) is Some({ kind: Rec(rec), level_params, .. }) &&
     level_params.length() == ls.length() else {
@@ -120,6 +128,7 @@ fn TypeChecker::reduce_rec(
   let major = if rec.k { self.to_ctor_when_k(rec, major) } else { major }
   let major = match self.whnf(major) {
     { node: NatLit(v), .. } => nat_lit_to_ctor(v)
+    { node: StrLit(s), .. } => self.whnf(str_lit_to_ctor(s))
     major => self.to_ctor_when_structure(rec.induct, major)
   }
   let (ctor, ctor_args) = major.app_args()
@@ -183,6 +192,20 @@ fn TypeChecker::to_ctor_when_structure(
     r = app(r, proj(ind, i, e))
   }
   r
+}
+
+///|
+/// Expands a string literal into `String.ofList [Char.ofNat c, ...]` with one
+/// Nat literal per Unicode code point. (Lean: string_lit_to_constructor.)
+fn str_lit_to_ctor(s : String) -> Expr {
+  let char = cnst("Char", [])
+  let cons = app(cnst("List.cons", [Zero]), char)
+  let chars = s.iter().collect()
+  let r = chars.rev_fold(init=app(cnst("List.nil", [Zero]), char), (r, c) => {
+    let code = @bigint.BigInt::from_int(c.to_int())
+    mk_apps(cons, [app(cnst("Char.ofNat", []), nat(code)), r])
+  })
+  app(cnst("String.ofList", []), r)
 }
 
 // Nat literals. Arithmetic on literals is computed directly instead of by

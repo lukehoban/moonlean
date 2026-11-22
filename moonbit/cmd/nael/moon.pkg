@@ -2,6 +2,7 @@ import {
   "lukehoban/nael/kernel",
   "lukehoban/nael/export",
   "moonbitlang/core/env",
+  "moonbitlang/x/fs",
 }
 
 pkgtype(kind: "executable")

@@ -171,7 +171,25 @@ fn TypeChecker::is_def_eq_unfolded(
   self.try_eta_expansion(s, t) ||
   self.try_eta_struct(t, s) ||
   self.try_eta_struct(s, t) ||
+  self.try_str_lit_expansion(t, s) ||
+  self.try_str_lit_expansion(s, t) ||
   self.is_def_eq_unit_like(t, s)
+}
+
+///|
+/// "abc" =?= String.ofList l  becomes
+/// String.ofList [Char.ofNat 97, ...] =?= String.ofList l.
+fn TypeChecker::try_str_lit_expansion(
+  self : TypeChecker,
+  t : Expr,
+  s : Expr,
+) -> Bool raise KernelError {
+  guard t.node is StrLit(lit) &&
+    s.node is App(f, _) &&
+    f == cnst("String.ofList", []) else {
+    return false
+  }
+  self.is_def_eq(self.whnf(str_lit_to_ctor(lit)), s)
 }
 
 ///|
