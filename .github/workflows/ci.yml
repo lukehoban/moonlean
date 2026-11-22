@@ -54,6 +54,8 @@ jobs:
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
       - name: Version
         run: moon version --all
+      - name: Fetch dependencies
+        run: moon update && moon install
       - name: Test (js)
         run: moon test --target js
       - name: Test (native)
