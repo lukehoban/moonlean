@@ -1,5 +1,7 @@
 # nael 🧮
 
+[![CI](https://github.com/lukehoban/nael/actions/workflows/ci.yml/badge.svg)](https://github.com/lukehoban/nael/actions/workflows/ci.yml)
+
 A small, readable Lean 4 kernel (type checker) written in Go.
 
 It reads declarations exported by [lean4export](https://github.com/leanprover/lean4export)

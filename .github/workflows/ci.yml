@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: Go
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: go build ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...
+      - name: Check exports
+        run: |
+          shopt -s nullglob
+          files=(tests/lean/*.ndjson)
+          [ ${#files[@]} -gt 0 ] || { echo "no exports found"; exit 1; }
+          go build -o "$RUNNER_TEMP/nael" ./cmd/nael
+          for f in "${files[@]}"; do
+            echo "::group::$f"
+            "$RUNNER_TEMP/nael" "$f"
+            echo "::endgroup::"
+          done
+
+  moonbit:
+    name: MoonBit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: moonbit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - name: Install MoonBit
+        working-directory: .
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - name: Version
+        run: moon version --all
+      - name: Test (js)
+        run: moon test --target js
+      - name: Test (native)
+        if: ${{ !cancelled() }}
+        # Non-blocking until the port's extern "js" FFI has native implementations.
+        continue-on-error: true
+        run: moon test --target native
+
+  lean-export:
+    name: Lean exports up to date
+    runs-on: ubuntu-latest
+    env:
+      LEAN_TOOLCHAIN: leanprover/lean4:v4.36.0
+      LEAN4EXPORT_REV: v4.36.0-rc1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache elan and lean4export
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            ${{ runner.temp }}/lean4export/.lake
+          key: lean-${{ runner.os }}-${{ env.LEAN_TOOLCHAIN }}-${{ env.LEAN4EXPORT_REV }}
+      - name: Install elan
+        run: |
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+              | sh -s -- -y --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Install Lean
+        run: |
+          elan toolchain install "$LEAN_TOOLCHAIN"
+          elan default "$LEAN_TOOLCHAIN"
+          lean --version
+      - name: Build lean4export
+        working-directory: ${{ runner.temp }}
+        run: |
+          if [ ! -d lean4export/.git ]; then
+            # keep a restored .lake cache, if any, while cloning
+            mkdir -p lean4export && cd lean4export
+            git init -q && git remote add origin https://github.com/leanprover/lean4export
+            cd ..
+          fi
+          cd lean4export
+          git fetch -q --depth 1 origin "refs/tags/$LEAN4EXPORT_REV"
+          git checkout -q -f FETCH_HEAD
+          echo "$LEAN_TOOLCHAIN" > lean-toolchain
+          lake build
+          echo "LEAN4EXPORT=$PWD/.lake/build/bin/lean4export" >> "$GITHUB_ENV"
+      - name: Regenerate exports
+        run: tests/lean/export.sh
+      - name: Check exports are up to date
+        run: git diff --exit-code --stat tests/lean
