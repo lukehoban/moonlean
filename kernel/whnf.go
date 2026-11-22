@@ -24,15 +24,15 @@ func (tc *TypeChecker) whnfCore(e Expr) Expr {
 	case *App:
 		f0, args := getAppArgs(e)
 		f := tc.whnfCore(f0)
-		if lam, ok := f.(*Lam); ok {
-			// beta: consume as many arguments as there are lambdas
-			i := 0
-			var body Expr = lam
+		if _, ok := f.(*Lam); ok {
+			// beta: consume as many arguments as there are lambdas, then
+			// substitute them all at once
+			i, body := 0, f
 			for l, ok := body.(*Lam); ok && i < len(args); l, ok = body.(*Lam) {
-				body = Instantiate(l.Body, args[i])
+				body = l.Body
 				i++
 			}
-			r = tc.whnfCore(mkApps(body, args[i:]...))
+			r = tc.whnfCore(mkApps(instantiateRev(body, args[:i]), args[i:]...))
 		} else if c, ok := f.(*Const); ok {
 			if v, ok := tc.reduceRec(c, args); ok {
 				r = tc.whnfCore(v)
@@ -93,7 +93,7 @@ func (tc *TypeChecker) unfoldDefinition(e Expr) (Expr, bool) {
 		return nil, false
 	}
 	c, args := appHeadConst(e)
-	v := InstantiateLevelParams(info.Value, info.LevelParams, c.Levels)
+	v := tc.env.instantiate(info, c, true)
 	return mkApps(v, args...), true
 }
 

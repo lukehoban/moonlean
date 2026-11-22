@@ -2,7 +2,8 @@ package kernel
 
 // TypeChecker infers types, reduces terms and decides definitional equality
 // in the context of one declaration (whose universe parameters are
-// levelParams). Caches are keyed by pointer and live as long as the checker.
+// levelParams). Caches are keyed by pointer, which (thanks to hash-consing)
+// means by structure, and live as long as the checker.
 type TypeChecker struct {
 	env         *Environment
 	levelParams []Name
@@ -11,7 +12,7 @@ type TypeChecker struct {
 	inferOnlyCache map[Expr]Expr // types computed without checking
 	whnfCoreCache  map[Expr]Expr
 	whnfCache      map[Expr]Expr
-	eqvCache       map[[2]Expr]bool
+	eqvCache       map[[2]Expr]bool // results of IsDefEq, both successes and failures
 }
 
 func NewTypeChecker(env *Environment, levelParams []Name) *TypeChecker {
@@ -118,48 +119,69 @@ func (tc *TypeChecker) inferConst(e *Const, inferOnly bool) Expr {
 			tc.checkLevel(l)
 		}
 	}
-	return InstantiateLevelParams(info.Type, info.LevelParams, e.Levels)
+	return tc.env.instantiate(info, e, false)
 }
 
+// inferApp infers `f a1 ... an`. Consecutive Pi binders of f's type are
+// consumed syntactically and instantiated together; whnf is only needed when
+// the type is not already a Pi. (Lean: infer_app.)
 func (tc *TypeChecker) inferApp(e *App, inferOnly bool) Expr {
 	f, args := getAppArgs(e)
 	ft := tc.infer(f, inferOnly)
-	for _, a := range args {
-		pi := tc.ensurePi(ft)
+	j := 0 // ft's loose bound variables refer to args[j:i]
+	for i, a := range args {
+		pi, ok := ft.(*Pi)
+		if !ok {
+			ft, j = instantiateRev(ft, args[j:i]), i
+			pi = tc.ensurePi(ft)
+		}
 		if !inferOnly {
-			at := tc.infer(a, false)
-			if !tc.IsDefEq(at, pi.Type) {
+			at, dom := tc.infer(a, false), instantiateRev(pi.Type, args[j:i])
+			if !tc.IsDefEq(at, dom) {
 				fail("application type mismatch: argument\n  %s\nhas type\n  %s\nbut is expected to have type\n  %s",
-					ExprString(a), ExprString(at), ExprString(pi.Type))
+					ExprString(a), ExprString(at), ExprString(dom))
 			}
 		}
-		ft = Instantiate(pi.Body, a)
+		ft = pi.Body
 	}
-	return ft
+	return instantiateRev(ft, args[j:])
+}
+
+// openBinders opens the leading binders of e of type B (Lam or Pi), calling
+// visit on each binder's (instantiated) type, and returns the new free
+// variables and the instantiated body.
+func openBinders[B binder](tc *TypeChecker, e Expr, visit func(ty Expr)) ([]*FVar, Expr) {
+	var fvs []*FVar
+	var subst []Expr
+	for {
+		b, ok := e.(B)
+		if !ok {
+			return fvs, instantiateRev(e, subst)
+		}
+		bb := b.binding()
+		ty := instantiateRev(bb.Type, subst)
+		visit(ty)
+		fv := tc.newFVar(bb.Name, ty, bb.Info)
+		fvs, subst = append(fvs, fv), append(subst, fv)
+		e = bb.Body
+	}
 }
 
 func (tc *TypeChecker) inferLambda(e *Lam, inferOnly bool) Expr {
-	var fvs []*FVar
-	var cur Expr = e
-	for lam, ok := cur.(*Lam); ok; lam, ok = cur.(*Lam) {
+	fvs, body := openBinders[*Lam](tc, e, func(ty Expr) {
 		if !inferOnly {
-			tc.ensureSort(tc.infer(lam.Type, false))
+			tc.ensureSort(tc.infer(ty, false))
 		}
-		fv := tc.newFVar(lam.Name, lam.Type, lam.Info)
-		fvs = append(fvs, fv)
-		cur = Instantiate(lam.Body, fv)
-	}
-	return mkPi(fvs, tc.infer(cur, inferOnly))
+	})
+	return mkPi(fvs, tc.infer(body, inferOnly))
 }
 
 func (tc *TypeChecker) inferPi(e *Pi, inferOnly bool) Expr {
 	var levels []Level
-	var cur Expr = e
-	for pi, ok := cur.(*Pi); ok; pi, ok = cur.(*Pi) {
-		levels = append(levels, tc.ensureSort(tc.infer(pi.Type, inferOnly)))
-		cur = Instantiate(pi.Body, tc.newFVar(pi.Name, pi.Type, pi.Info))
-	}
-	l := tc.ensureSort(tc.infer(cur, inferOnly))
+	_, body := openBinders[*Pi](tc, e, func(ty Expr) {
+		levels = append(levels, tc.ensureSort(tc.infer(ty, inferOnly)))
+	})
+	l := tc.ensureSort(tc.infer(body, inferOnly))
 	for i := len(levels) - 1; i >= 0; i-- {
 		l = IMax(levels[i], l)
 	}
@@ -180,9 +202,7 @@ func (tc *TypeChecker) inferProj(e *Proj, inferOnly bool) Expr {
 	}
 	isPropType := tc.isProp(st)
 	t := InstantiateLevelParams(ctor.Type, ctor.LevelParams, head.Levels)
-	for _, a := range args {
-		t = Instantiate(tc.ensurePi(t).Body, a)
-	}
+	t = tc.instantiatePis(t, args)
 	for i := 0; i < e.Idx; i++ {
 		pi := tc.ensurePi(t)
 		if pi.Body.meta().bvarRange > 0 && isPropType && !tc.isProp(pi.Type) {
@@ -210,6 +230,20 @@ func (env *Environment) structureLike(n Name) (ind, ctor *ConstantInfo) {
 	}
 	ctor, _ = env.Get(i.Ctors[0])
 	return ind, ctor
+}
+
+// instantiatePis instantiates the leading Pi binders of t with args.
+func (tc *TypeChecker) instantiatePis(t Expr, args []Expr) Expr {
+	j := 0
+	for i := range args {
+		pi, ok := t.(*Pi)
+		if !ok {
+			t, j = instantiateRev(t, args[j:i]), i
+			pi = tc.ensurePi(t)
+		}
+		t = pi.Body
+	}
+	return instantiateRev(t, args[j:])
 }
 
 func (tc *TypeChecker) ensureSort(t Expr) Level {

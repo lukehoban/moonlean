@@ -1,24 +1,23 @@
 package kernel
 
 // IsDefEq decides whether t and s are definitionally equal.
+// (Lean: type_checker::is_def_eq_core.)
 func (tc *TypeChecker) IsDefEq(t, s Expr) bool {
 	if r, ok := tc.quickIsDefEq(t, s); ok {
 		return r
 	}
 	key := [2]Expr{t, s}
-	if tc.eqvCache[key] {
-		return true
+	if r, ok := tc.eqvCache[key]; ok {
+		return r
 	}
 	r := tc.isDefEqCore(t, s)
-	if r {
-		tc.eqvCache[key] = true
-	}
+	tc.eqvCache[key] = r
 	return r
 }
 
 // quickIsDefEq handles cases that need no reduction. ok=false means undecided.
 func (tc *TypeChecker) quickIsDefEq(t, s Expr) (r, ok bool) {
-	if t == s {
+	if t == s { // hash-consed: pointer equality is structural equality
 		return true, true
 	}
 	switch t := t.(type) {
@@ -28,11 +27,11 @@ func (tc *TypeChecker) quickIsDefEq(t, s Expr) (r, ok bool) {
 		}
 	case *Lam:
 		if _, isLam := s.(*Lam); isLam {
-			return tc.isDefEqBinders(t, s), true
+			return isDefEqBinders[*Lam](tc, t, s), true
 		}
 	case *Pi:
 		if _, isPi := s.(*Pi); isPi {
-			return tc.isDefEqBinders(t, s), true
+			return isDefEqBinders[*Pi](tc, t, s), true
 		}
 	case *NatLit:
 		if s, isLit := s.(*NatLit); isLit {
@@ -46,32 +45,24 @@ func (tc *TypeChecker) quickIsDefEq(t, s Expr) (r, ok bool) {
 	return false, false
 }
 
-// isDefEqBinders compares two lambdas (or two Pis) binder by binder.
-func (tc *TypeChecker) isDefEqBinders(t, s Expr) bool {
+// isDefEqBinders compares two lambdas (or two Pis) binder by binder, opening
+// all binders with a single substitution at the end. Binder types that are
+// identical before instantiation need not be compared.
+func isDefEqBinders[B binder](tc *TypeChecker, t, s Expr) bool {
+	var subst []Expr
 	for {
-		var tTy, tBody, sTy, sBody Expr
-		var name Name
-		switch tb := t.(type) {
-		case *Lam:
-			sb, ok := s.(*Lam)
-			if !ok {
-				return tc.IsDefEq(t, s)
-			}
-			name, tTy, tBody, sTy, sBody = tb.Name, tb.Type, tb.Body, sb.Type, sb.Body
-		case *Pi:
-			sb, ok := s.(*Pi)
-			if !ok {
-				return tc.IsDefEq(t, s)
-			}
-			name, tTy, tBody, sTy, sBody = tb.Name, tb.Type, tb.Body, sb.Type, sb.Body
-		default:
-			return tc.IsDefEq(t, s)
+		tb, ok1 := t.(B)
+		sb, ok2 := s.(B)
+		if !ok1 || !ok2 {
+			return tc.IsDefEq(instantiateRev(t, subst), instantiateRev(s, subst))
 		}
-		if !tc.IsDefEq(tTy, sTy) {
+		bt, bs := tb.binding(), sb.binding()
+		ty := instantiateRev(bt.Type, subst)
+		if bt.Type != bs.Type && !tc.IsDefEq(ty, instantiateRev(bs.Type, subst)) {
 			return false
 		}
-		fv := tc.newFVar(name, tTy, BinderDefault)
-		t, s = Instantiate(tBody, fv), Instantiate(sBody, fv)
+		subst = append(subst, tc.newFVar(bt.Name, ty, bt.Info))
+		t, s = bt.Body, bs.Body
 	}
 }
 

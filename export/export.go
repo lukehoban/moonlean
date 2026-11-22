@@ -13,11 +13,102 @@ import (
 	k "github.com/lukehoban/nael/kernel"
 )
 
+// line is one line of the export. Exactly one group of fields is set: a name
+// (in + str/num), a level (il + succ/max/imax/param), an expression
+// (ie + bvar/sort/...), the metadata header, or a declaration.
+type line struct {
+	Meta *struct {
+		Format struct{ Version string }
+	}
+
+	In  *int
+	Str *struct {
+		Pre int
+		Str string
+	}
+	Num *struct {
+		Pre int
+		I   *big.Int
+	}
+
+	Il    *int
+	Succ  *int
+	Max   *[2]int
+	IMax  *[2]int `json:"imax"`
+	Param *int
+
+	Ie    *int
+	BVar  *int `json:"bvar"`
+	Sort  *int
+	Const *struct {
+		Name int
+		Us   []int
+	}
+	App  *struct{ Fn, Arg int }
+	Lam  *binderJSON
+	Pi   *binderJSON `json:"forallE"`
+	Let  *binderJSON `json:"letE"`
+	Proj *struct {
+		TypeName int
+		Idx      int
+		Struct   int
+	}
+	NatVal *string
+	StrVal *string
+	MData  *struct{ Expr int } `json:"mdata"`
+
+	Axiom     *constJSON
+	Def       *constJSON
+	Thm       *constJSON
+	Opaque    *constJSON
+	Quot      *constJSON
+	Inductive *inductiveJSON
+}
+
+type binderJSON struct {
+	Name, Type, Body, Value int
+	BinderInfo              string
+}
+
+type constJSON struct {
+	Name        int
+	LevelParams []int
+	Type        int
+	Value       int
+	Hints       json.RawMessage
+	Safety      string
+	IsUnsafe    bool
+}
+
+type inductiveJSON struct {
+	Types []struct {
+		constJSON
+		NumParams, NumIndices int
+		Ctors                 []int
+		NumNested             int
+		IsRec, IsReflexive    bool
+	}
+	Ctors []struct {
+		constJSON
+		Induct, Cidx, NumParams, NumFields int
+	}
+	Recs []struct {
+		constJSON
+		NumParams, NumIndices, NumMotives, NumMinors int
+		K                                            bool
+		Rules                                        []struct{ Ctor, Nfields, Rhs int }
+	}
+}
+
+// parser holds the name, level and expression tables. Lookups never fail
+// outright: they record the first error in err (checked after each line) and
+// return a placeholder, which keeps the decoding code free of error plumbing.
 type parser struct {
 	names  []k.Name
 	levels []k.Level
 	exprs  []k.Expr
 	decls  []k.Declaration
+	err    error
 }
 
 // Parse reads an export file and returns its declarations in order.
@@ -25,11 +116,14 @@ func Parse(r io.Reader) ([]k.Declaration, error) {
 	p := &parser{names: []k.Name{""}, levels: []k.Level{k.Zero}}
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 1<<20), 1<<30)
-	line := 0
-	for sc.Scan() {
-		line++
-		if err := p.parseLine(sc.Bytes()); err != nil {
-			return nil, fmt.Errorf("line %d: %w", line, err)
+	for n := 1; sc.Scan(); n++ {
+		var l line
+		if err := json.Unmarshal(sc.Bytes(), &l); err != nil {
+			return nil, fmt.Errorf("line %d: %w", n, err)
+		}
+		p.parseLine(&l)
+		if p.err != nil {
+			return nil, fmt.Errorf("line %d: %w", n, p.err)
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -38,33 +132,29 @@ func Parse(r io.Reader) ([]k.Declaration, error) {
 	return p.decls, nil
 }
 
-type obj map[string]json.RawMessage
+func (p *parser) fail(format string, args ...any) {
+	if p.err == nil {
+		p.err = fmt.Errorf(format, args...)
+	}
+}
 
-func (p *parser) parseLine(b []byte) error {
-	var o obj
-	if err := json.Unmarshal(b, &o); err != nil {
-		return err
-	}
+func (p *parser) parseLine(l *line) {
 	switch {
-	case o["meta"] != nil:
-		var m struct {
-			Format struct{ Version string } `json:"format"`
+	case l.Meta != nil:
+		if v := l.Meta.Format.Version; !strings.HasPrefix(v, "3.") {
+			p.fail("unsupported export format version %q", v)
 		}
-		if err := json.Unmarshal(o["meta"], &m); err != nil {
-			return err
+	case l.In != nil:
+		set(&p.names, *l.In, p.parseName(l))
+	case l.Il != nil:
+		set(&p.levels, *l.Il, p.parseLevel(l))
+	case l.Ie != nil:
+		set(&p.exprs, *l.Ie, p.parseExpr(l))
+	default:
+		if d := p.parseDecl(l); d != nil {
+			p.decls = append(p.decls, d)
 		}
-		if !strings.HasPrefix(m.Format.Version, "3.") {
-			return fmt.Errorf("unsupported export format version %q", m.Format.Version)
-		}
-		return nil
-	case o["in"] != nil:
-		return p.parseName(o)
-	case o["il"] != nil:
-		return p.parseLevel(o)
-	case o["ie"] != nil:
-		return p.parseExpr(o)
 	}
-	return p.parseDecl(o)
 }
 
 // set stores v at index i, growing the table as needed.
@@ -76,37 +166,38 @@ func set[T any](tbl *[]T, i int, v T) {
 	(*tbl)[i] = v
 }
 
-func (p *parser) name(i int) (k.Name, error) {
+func (p *parser) name(i int) k.Name {
 	if i < 0 || i >= len(p.names) {
-		return "", fmt.Errorf("unknown name index %d", i)
+		p.fail("unknown name index %d", i)
+		return ""
 	}
-	return p.names[i], nil
+	return p.names[i]
 }
 
-func (p *parser) level(i int) (k.Level, error) {
-	if i < 0 || i >= len(p.levels) || p.levels[i] == nil {
-		return nil, fmt.Errorf("unknown level index %d", i)
-	}
-	return p.levels[i], nil
-}
-
-func (p *parser) expr(i int) (k.Expr, error) {
-	if i < 0 || i >= len(p.exprs) || p.exprs[i] == nil {
-		return nil, fmt.Errorf("unknown expression index %d", i)
-	}
-	return p.exprs[i], nil
-}
-
-func (p *parser) nameList(is []int) ([]k.Name, error) {
+func (p *parser) nameList(is []int) []k.Name {
 	ns := make([]k.Name, len(is))
 	for j, i := range is {
-		n, err := p.name(i)
-		if err != nil {
-			return nil, err
-		}
-		ns[j] = n
+		ns[j] = p.name(i)
 	}
-	return ns, nil
+	return ns
+}
+
+func (p *parser) level(i int) k.Level {
+	if i < 0 || i >= len(p.levels) || p.levels[i] == nil {
+		p.fail("unknown level index %d", i)
+		return k.Zero
+	}
+	return p.levels[i]
+}
+
+var placeholder = k.NewSort(k.Zero)
+
+func (p *parser) expr(i int) k.Expr {
+	if i < 0 || i >= len(p.exprs) || p.exprs[i] == nil {
+		p.fail("unknown expression index %d", i)
+		return placeholder
+	}
+	return p.exprs[i]
 }
 
 func join(pre k.Name, s string) k.Name {
@@ -116,92 +207,29 @@ func join(pre k.Name, s string) k.Name {
 	return pre + "." + k.Name(s)
 }
 
-func (p *parser) parseName(o obj) error {
-	var idx int
-	if err := json.Unmarshal(o["in"], &idx); err != nil {
-		return err
-	}
-	var v struct {
-		Pre int      `json:"pre"`
-		Str string   `json:"str"`
-		I   *big.Int `json:"i"`
-	}
-	var n k.Name
+func (p *parser) parseName(l *line) k.Name {
 	switch {
-	case o["str"] != nil:
-		if err := json.Unmarshal(o["str"], &v); err != nil {
-			return err
-		}
-		pre, err := p.name(v.Pre)
-		if err != nil {
-			return err
-		}
-		n = join(pre, v.Str)
-	case o["num"] != nil:
-		if err := json.Unmarshal(o["num"], &v); err != nil {
-			return err
-		}
-		pre, err := p.name(v.Pre)
-		if err != nil {
-			return err
-		}
-		n = join(pre, v.I.String())
-	default:
-		return fmt.Errorf("unknown name kind")
+	case l.Str != nil:
+		return join(p.name(l.Str.Pre), l.Str.Str)
+	case l.Num != nil && l.Num.I != nil:
+		return join(p.name(l.Num.Pre), l.Num.I.String())
 	}
-	set(&p.names, idx, n)
-	return nil
+	p.fail("unknown name kind")
+	return ""
 }
 
-func (p *parser) parseLevel(o obj) error {
-	var idx int
-	if err := json.Unmarshal(o["il"], &idx); err != nil {
-		return err
-	}
-	var l k.Level
+func (p *parser) parseLevel(l *line) k.Level {
 	switch {
-	case o["succ"] != nil:
-		var i int
-		if err := json.Unmarshal(o["succ"], &i); err != nil {
-			return err
-		}
-		a, err := p.level(i)
-		if err != nil {
-			return err
-		}
-		l = k.Succ(a)
-	case o["max"] != nil, o["imax"] != nil:
-		raw, mk := o["max"], k.Max
-		if raw == nil {
-			raw, mk = o["imax"], k.IMax
-		}
-		var is [2]int
-		if err := json.Unmarshal(raw, &is); err != nil {
-			return err
-		}
-		a, err := p.level(is[0])
-		if err != nil {
-			return err
-		}
-		b, err := p.level(is[1])
-		if err != nil {
-			return err
-		}
-		l = mk(a, b)
-	case o["param"] != nil:
-		var i int
-		if err := json.Unmarshal(o["param"], &i); err != nil {
-			return err
-		}
-		n, err := p.name(i)
-		if err != nil {
-			return err
-		}
-		l = k.Param(n)
-	default:
-		return fmt.Errorf("unknown level kind")
+	case l.Succ != nil:
+		return k.Succ(p.level(*l.Succ))
+	case l.Max != nil:
+		return k.Max(p.level(l.Max[0]), p.level(l.Max[1]))
+	case l.IMax != nil:
+		return k.IMax(p.level(l.IMax[0]), p.level(l.IMax[1]))
+	case l.Param != nil:
+		return k.Param(p.name(*l.Param))
 	}
-	set(&p.levels, idx, l)
+	p.fail("unknown level kind")
 	return nil
 }
 
@@ -217,339 +245,131 @@ func binderInfo(s string) k.BinderInfo {
 	return k.BinderDefault
 }
 
-type binderJSON struct {
-	Name       int    `json:"name"`
-	Type       int    `json:"type"`
-	Body       int    `json:"body"`
-	Value      int    `json:"value"`
-	BinderInfo string `json:"binderInfo"`
-}
-
-func (p *parser) parseExpr(o obj) error {
-	var idx int
-	if err := json.Unmarshal(o["ie"], &idx); err != nil {
-		return err
-	}
-	e, err := p.exprBody(o)
-	if err != nil {
-		return err
-	}
-	set(&p.exprs, idx, e)
-	return nil
-}
-
-func (p *parser) exprBody(o obj) (k.Expr, error) {
+func (p *parser) parseExpr(l *line) k.Expr {
 	switch {
-	case o["bvar"] != nil:
-		var i int
-		if err := json.Unmarshal(o["bvar"], &i); err != nil {
-			return nil, err
+	case l.BVar != nil:
+		return k.NewBVar(*l.BVar)
+	case l.Sort != nil:
+		return k.NewSort(p.level(*l.Sort))
+	case l.Const != nil:
+		ls := make([]k.Level, len(l.Const.Us))
+		for j, i := range l.Const.Us {
+			ls[j] = p.level(i)
 		}
-		return k.NewBVar(i), nil
-	case o["sort"] != nil:
-		var i int
-		if err := json.Unmarshal(o["sort"], &i); err != nil {
-			return nil, err
-		}
-		l, err := p.level(i)
-		if err != nil {
-			return nil, err
-		}
-		return k.NewSort(l), nil
-	case o["const"] != nil:
-		var v struct {
-			Name int   `json:"name"`
-			Us   []int `json:"us"`
-		}
-		if err := json.Unmarshal(o["const"], &v); err != nil {
-			return nil, err
-		}
-		n, err := p.name(v.Name)
-		if err != nil {
-			return nil, err
-		}
-		ls := make([]k.Level, len(v.Us))
-		for j, i := range v.Us {
-			if ls[j], err = p.level(i); err != nil {
-				return nil, err
-			}
-		}
-		return k.NewConst(n, ls), nil
-	case o["app"] != nil:
-		var v struct{ Fn, Arg int }
-		if err := json.Unmarshal(o["app"], &v); err != nil {
-			return nil, err
-		}
-		f, err := p.expr(v.Fn)
-		if err != nil {
-			return nil, err
-		}
-		a, err := p.expr(v.Arg)
-		if err != nil {
-			return nil, err
-		}
-		return k.NewApp(f, a), nil
-	case o["lam"] != nil, o["forallE"] != nil, o["letE"] != nil:
-		raw := o["lam"]
-		if raw == nil {
-			raw = o["forallE"]
-		}
-		if raw == nil {
-			raw = o["letE"]
-		}
-		var v binderJSON
-		if err := json.Unmarshal(raw, &v); err != nil {
-			return nil, err
-		}
-		n, err := p.name(v.Name)
-		if err != nil {
-			return nil, err
-		}
-		ty, err := p.expr(v.Type)
-		if err != nil {
-			return nil, err
-		}
-		body, err := p.expr(v.Body)
-		if err != nil {
-			return nil, err
-		}
-		switch {
-		case o["lam"] != nil:
-			return k.NewLam(n, ty, body, binderInfo(v.BinderInfo)), nil
-		case o["forallE"] != nil:
-			return k.NewPi(n, ty, body, binderInfo(v.BinderInfo)), nil
-		}
-		val, err := p.expr(v.Value)
-		if err != nil {
-			return nil, err
-		}
-		return k.NewLet(n, ty, val, body), nil
-	case o["proj"] != nil:
-		var v struct {
-			TypeName int `json:"typeName"`
-			Idx      int `json:"idx"`
-			Struct   int `json:"struct"`
-		}
-		if err := json.Unmarshal(o["proj"], &v); err != nil {
-			return nil, err
-		}
-		n, err := p.name(v.TypeName)
-		if err != nil {
-			return nil, err
-		}
-		s, err := p.expr(v.Struct)
-		if err != nil {
-			return nil, err
-		}
-		return k.NewProj(n, v.Idx, s), nil
-	case o["natVal"] != nil:
-		var s string
-		if err := json.Unmarshal(o["natVal"], &s); err != nil {
-			return nil, err
-		}
-		n, ok := new(big.Int).SetString(s, 10)
+		return k.NewConst(p.name(l.Const.Name), ls)
+	case l.App != nil:
+		return k.NewApp(p.expr(l.App.Fn), p.expr(l.App.Arg))
+	case l.Lam != nil:
+		b := l.Lam
+		return k.NewLam(p.name(b.Name), p.expr(b.Type), p.expr(b.Body), binderInfo(b.BinderInfo))
+	case l.Pi != nil:
+		b := l.Pi
+		return k.NewPi(p.name(b.Name), p.expr(b.Type), p.expr(b.Body), binderInfo(b.BinderInfo))
+	case l.Let != nil:
+		b := l.Let
+		return k.NewLet(p.name(b.Name), p.expr(b.Type), p.expr(b.Value), p.expr(b.Body))
+	case l.Proj != nil:
+		return k.NewProj(p.name(l.Proj.TypeName), l.Proj.Idx, p.expr(l.Proj.Struct))
+	case l.NatVal != nil:
+		n, ok := new(big.Int).SetString(*l.NatVal, 10)
 		if !ok || n.Sign() < 0 {
-			return nil, fmt.Errorf("bad natural number literal %q", s)
+			p.fail("bad natural number literal %q", *l.NatVal)
+			return placeholder
 		}
-		return k.NewNatLit(n), nil
-	case o["strVal"] != nil:
-		var s string
-		if err := json.Unmarshal(o["strVal"], &s); err != nil {
-			return nil, err
-		}
-		return k.NewStrLit(s), nil
-	case o["mdata"] != nil:
+		return k.NewNatLit(n)
+	case l.StrVal != nil:
+		return k.NewStrLit(*l.StrVal)
+	case l.MData != nil:
 		// Metadata has no logical meaning; keep only the wrapped expression.
-		var v struct{ Expr int }
-		if err := json.Unmarshal(o["mdata"], &v); err != nil {
-			return nil, err
-		}
-		return p.expr(v.Expr)
+		return p.expr(l.MData.Expr)
 	}
-	return nil, fmt.Errorf("unknown expression kind")
+	p.fail("unknown expression kind")
+	return placeholder
 }
 
 // ---------------------------------------------------------------------------
 // Declarations
 
-type constJSON struct {
-	Name        int             `json:"name"`
-	LevelParams []int           `json:"levelParams"`
-	Type        int             `json:"type"`
-	Value       int             `json:"value"`
-	Hints       json.RawMessage `json:"hints"`
-	Safety      string          `json:"safety"`
-	IsUnsafe    bool            `json:"isUnsafe"`
-	Kind        string          `json:"kind"`
-}
-
-// header resolves the name, universe parameters and type.
-func (p *parser) header(c constJSON) (k.Name, []k.Name, k.Expr, error) {
-	n, err := p.name(c.Name)
-	if err != nil {
-		return "", nil, nil, err
-	}
-	lps, err := p.nameList(c.LevelParams)
-	if err != nil {
-		return "", nil, nil, err
-	}
-	ty, err := p.expr(c.Type)
-	return n, lps, ty, err
-}
-
-func parseHints(raw json.RawMessage) (k.ReducibilityHints, error) {
+func (p *parser) hints(raw json.RawMessage) k.ReducibilityHints {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
 		switch s {
 		case "opaque":
-			return k.ReducibilityHints{Kind: k.HintsOpaque}, nil
+			return k.ReducibilityHints{Kind: k.HintsOpaque}
 		case "abbrev":
-			return k.ReducibilityHints{Kind: k.HintsAbbrev}, nil
+			return k.ReducibilityHints{Kind: k.HintsAbbrev}
 		}
-		return k.ReducibilityHints{}, fmt.Errorf("unknown hints %q", s)
+		p.fail("unknown hints %q", s)
+		return k.ReducibilityHints{}
 	}
 	var r struct{ Regular int }
 	if err := json.Unmarshal(raw, &r); err != nil {
-		return k.ReducibilityHints{}, err
+		p.fail("bad hints: %v", err)
 	}
-	return k.ReducibilityHints{Kind: k.HintsRegular, Height: r.Regular}, nil
+	return k.ReducibilityHints{Kind: k.HintsRegular, Height: r.Regular}
 }
 
-func (p *parser) parseDecl(o obj) error {
-	for kind, raw := range o {
-		if kind == "inductive" {
-			d, err := p.parseInductive(raw)
-			if err != nil {
-				return err
-			}
-			p.decls = append(p.decls, d)
-			return nil
-		}
-		var c constJSON
-		if err := json.Unmarshal(raw, &c); err != nil {
-			return err
-		}
-		n, lps, ty, err := p.header(c)
-		if err != nil {
-			return err
-		}
-		if c.IsUnsafe || c.Safety == "unsafe" {
-			return fmt.Errorf("%s: unsafe declarations are not supported", n)
-		}
-		var value k.Expr
-		if kind == "def" || kind == "thm" || kind == "opaque" {
-			if value, err = p.expr(c.Value); err != nil {
-				return err
-			}
-		}
-		var d k.Declaration
-		switch kind {
-		case "axiom":
-			d = &k.AxiomDecl{Name: n, LevelParams: lps, Type: ty}
-		case "def":
-			hints, err := parseHints(c.Hints)
-			if err != nil {
-				return err
-			}
-			d = &k.DefinitionDecl{Name: n, LevelParams: lps, Type: ty, Value: value, Hints: hints}
-		case "thm":
-			d = &k.TheoremDecl{Name: n, LevelParams: lps, Type: ty, Value: value}
-		case "opaque":
-			d = &k.OpaqueDecl{Name: n, LevelParams: lps, Type: ty, Value: value}
-		case "quot":
-			return fmt.Errorf("%s: quotient types are not supported yet", n)
-		default:
-			return fmt.Errorf("unknown declaration kind %q", kind)
-		}
-		p.decls = append(p.decls, d)
-		return nil
+func (p *parser) checkSafe(c *constJSON) {
+	if c.IsUnsafe || c.Safety == "unsafe" {
+		p.fail("%s: unsafe declarations are not supported", p.name(c.Name))
 	}
-	return fmt.Errorf("empty line object")
 }
 
-func (p *parser) parseInductive(raw json.RawMessage) (k.Declaration, error) {
-	var v struct {
-		Types []struct {
-			constJSON
-			NumParams   int   `json:"numParams"`
-			NumIndices  int   `json:"numIndices"`
-			Ctors       []int `json:"ctors"`
-			NumNested   int   `json:"numNested"`
-			IsRec       bool  `json:"isRec"`
-			IsReflexive bool  `json:"isReflexive"`
-		} `json:"types"`
-		Ctors []struct {
-			constJSON
-			Induct    int `json:"induct"`
-			Cidx      int `json:"cidx"`
-			NumParams int `json:"numParams"`
-			NumFields int `json:"numFields"`
-		} `json:"ctors"`
-		Recs []struct {
-			constJSON
-			NumParams  int  `json:"numParams"`
-			NumIndices int  `json:"numIndices"`
-			NumMotives int  `json:"numMotives"`
-			NumMinors  int  `json:"numMinors"`
-			K          bool `json:"k"`
-			Rules      []struct {
-				Ctor    int `json:"ctor"`
-				Nfields int `json:"nfields"`
-				Rhs     int `json:"rhs"`
-			} `json:"rules"`
-		} `json:"recs"`
+func (p *parser) parseDecl(l *line) k.Declaration {
+	switch {
+	case l.Axiom != nil:
+		c := l.Axiom
+		p.checkSafe(c)
+		return &k.AxiomDecl{Name: p.name(c.Name), LevelParams: p.nameList(c.LevelParams), Type: p.expr(c.Type)}
+	case l.Def != nil:
+		c := l.Def
+		p.checkSafe(c)
+		return &k.DefinitionDecl{Name: p.name(c.Name), LevelParams: p.nameList(c.LevelParams),
+			Type: p.expr(c.Type), Value: p.expr(c.Value), Hints: p.hints(c.Hints)}
+	case l.Thm != nil:
+		c := l.Thm
+		p.checkSafe(c)
+		return &k.TheoremDecl{Name: p.name(c.Name), LevelParams: p.nameList(c.LevelParams),
+			Type: p.expr(c.Type), Value: p.expr(c.Value)}
+	case l.Opaque != nil:
+		c := l.Opaque
+		p.checkSafe(c)
+		return &k.OpaqueDecl{Name: p.name(c.Name), LevelParams: p.nameList(c.LevelParams),
+			Type: p.expr(c.Type), Value: p.expr(c.Value)}
+	case l.Quot != nil:
+		p.fail("%s: quotient types are not supported yet", p.name(l.Quot.Name))
+	case l.Inductive != nil:
+		return p.parseInductive(l.Inductive)
+	default:
+		p.fail("unknown line kind")
 	}
-	if err := json.Unmarshal(raw, &v); err != nil {
-		return nil, err
-	}
+	return nil
+}
+
+func (p *parser) parseInductive(v *inductiveJSON) k.Declaration {
 	d := &k.InductiveDecl{}
 	for _, t := range v.Types {
-		n, lps, ty, err := p.header(t.constJSON)
-		if err != nil {
-			return nil, err
-		}
 		if t.IsUnsafe {
-			return nil, fmt.Errorf("%s: unsafe declarations are not supported", n)
+			p.fail("%s: unsafe declarations are not supported", p.name(t.Name))
 		}
-		ctors, err := p.nameList(t.Ctors)
-		if err != nil {
-			return nil, err
-		}
-		d.Types = append(d.Types, k.InductiveType{Name: n, LevelParams: lps, Type: ty,
-			NumParams: t.NumParams, NumIndices: t.NumIndices, Ctors: ctors, NumNested: t.NumNested,
-			IsRec: t.IsRec, IsReflexive: t.IsReflexive})
+		d.Types = append(d.Types, k.InductiveType{Name: p.name(t.Name), LevelParams: p.nameList(t.LevelParams),
+			Type: p.expr(t.Type), NumParams: t.NumParams, NumIndices: t.NumIndices, Ctors: p.nameList(t.Ctors),
+			NumNested: t.NumNested, IsRec: t.IsRec, IsReflexive: t.IsReflexive})
 	}
 	for _, c := range v.Ctors {
-		n, lps, ty, err := p.header(c.constJSON)
-		if err != nil {
-			return nil, err
-		}
-		ind, err := p.name(c.Induct)
-		if err != nil {
-			return nil, err
-		}
-		d.Ctors = append(d.Ctors, k.ConstructorDecl{Name: n, LevelParams: lps, Type: ty, Inductive: ind,
-			Idx: c.Cidx, NumParams: c.NumParams, NumFields: c.NumFields})
+		d.Ctors = append(d.Ctors, k.ConstructorDecl{Name: p.name(c.Name), LevelParams: p.nameList(c.LevelParams),
+			Type: p.expr(c.Type), Inductive: p.name(c.Induct), Idx: c.Cidx, NumParams: c.NumParams,
+			NumFields: c.NumFields})
 	}
 	for _, r := range v.Recs {
-		n, lps, ty, err := p.header(r.constJSON)
-		if err != nil {
-			return nil, err
-		}
-		rd := k.RecursorDecl{Name: n, LevelParams: lps, Type: ty, NumParams: r.NumParams,
-			NumIndices: r.NumIndices, NumMotives: r.NumMotives, NumMinors: r.NumMinors, K: r.K}
+		rd := k.RecursorDecl{Name: p.name(r.Name), LevelParams: p.nameList(r.LevelParams), Type: p.expr(r.Type),
+			NumParams: r.NumParams, NumIndices: r.NumIndices, NumMotives: r.NumMotives, NumMinors: r.NumMinors,
+			K: r.K}
 		for _, rule := range r.Rules {
-			ctor, err := p.name(rule.Ctor)
-			if err != nil {
-				return nil, err
-			}
-			rhs, err := p.expr(rule.Rhs)
-			if err != nil {
-				return nil, err
-			}
-			rd.Rules = append(rd.Rules, k.RecursorRule{Ctor: ctor, NumFields: rule.Nfields, RHS: rhs})
+			rd.Rules = append(rd.Rules, k.RecursorRule{Ctor: p.name(rule.Ctor), NumFields: rule.Nfields,
+				RHS: p.expr(rule.Rhs)})
 		}
 		d.Recs = append(d.Recs, rd)
 	}
-	return d, nil
+	return d
 }

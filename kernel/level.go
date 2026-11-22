@@ -1,30 +1,105 @@
 package kernel
 
-import "fmt"
+import (
+	"fmt"
+	"sync"
+)
 
 // Level is a universe level: 0 | succ l | max l1 l2 | imax l1 l2 | u
-type Level interface{ isLevel() }
+//
+// Levels are hash-consed: the constructors below return the same pointer for
+// structurally equal levels, so syntactic equality is pointer equality.
+type Level interface{ id() uint32 }
 
-type LevelZero struct{}
-type LevelSucc struct{ Of Level }
-type LevelMax struct{ L, R Level }
-type LevelIMax struct{ L, R Level }
-type LevelParam struct{ Name Name }
+type levelNode struct{ uid uint32 } // unique id, used in Const intern keys
 
-func (*LevelZero) isLevel()  {}
-func (*LevelSucc) isLevel()  {}
-func (*LevelMax) isLevel()   {}
-func (*LevelIMax) isLevel()  {}
-func (*LevelParam) isLevel() {}
+func (n *levelNode) id() uint32 { return n.uid }
 
-var Zero Level = &LevelZero{}
+type LevelZero struct{ levelNode }
+type LevelSucc struct {
+	levelNode
+	Of Level
+}
+type LevelMax struct {
+	levelNode
+	L, R Level
+}
+type LevelIMax struct {
+	levelNode
+	L, R Level
+}
+type LevelParam struct {
+	levelNode
+	Name Name
+}
 
-func Succ(l Level) Level         { return &LevelSucc{l} }
-func Max(l, r Level) Level       { return &LevelMax{l, r} }
-func IMax(l, r Level) Level      { return &LevelIMax{l, r} }
-func Param(n Name) Level         { return &LevelParam{n} }
-func isZeroLevel(l Level) bool   { _, ok := l.(*LevelZero); return ok }
-func levelHasParam(l Level) bool { return len(levelParamsOf(l)) > 0 }
+type levelKind uint8
+
+const (
+	levelZero levelKind = iota
+	levelSucc
+	levelMax
+	levelIMax
+	levelParam
+)
+
+type levelKey struct {
+	kind levelKind
+	l, r Level
+	name Name
+}
+
+var levelTable = struct {
+	sync.Mutex
+	m map[levelKey]Level
+}{m: map[levelKey]Level{}}
+
+func internLevel(k levelKey) Level {
+	levelTable.Lock()
+	defer levelTable.Unlock()
+	if l, ok := levelTable.m[k]; ok {
+		return l
+	}
+	n := levelNode{uint32(len(levelTable.m) + 1)}
+	var l Level
+	switch k.kind {
+	case levelZero:
+		l = &LevelZero{n}
+	case levelSucc:
+		l = &LevelSucc{n, k.l}
+	case levelMax:
+		l = &LevelMax{n, k.l, k.r}
+	case levelIMax:
+		l = &LevelIMax{n, k.l, k.r}
+	case levelParam:
+		l = &LevelParam{n, k.name}
+	}
+	levelTable.m[k] = l
+	return l
+}
+
+var Zero = internLevel(levelKey{kind: levelZero})
+
+func Succ(l Level) Level    { return internLevel(levelKey{kind: levelSucc, l: l}) }
+func Max(l, r Level) Level  { return internLevel(levelKey{kind: levelMax, l: l, r: r}) }
+func IMax(l, r Level) Level { return internLevel(levelKey{kind: levelIMax, l: l, r: r}) }
+func Param(n Name) Level    { return internLevel(levelKey{kind: levelParam, name: n}) }
+
+func isZeroLevel(l Level) bool { return l == Zero }
+
+func levelHasParam(l Level) bool {
+	switch l := l.(type) {
+	case *LevelSucc:
+		return levelHasParam(l.Of)
+	case *LevelMax:
+		return levelHasParam(l.L) || levelHasParam(l.R)
+	case *LevelIMax:
+		return levelHasParam(l.L) || levelHasParam(l.R)
+	case *LevelParam:
+		return true
+	}
+	return false
+}
 
 func LevelString(l Level) string {
 	switch l := l.(type) {
@@ -64,28 +139,6 @@ func levelParamsOf(l Level) []Name {
 		return []Name{l.Name}
 	}
 	return nil
-}
-
-// LevelEqual is syntactic equality.
-func LevelEqual(a, b Level) bool {
-	switch a := a.(type) {
-	case *LevelZero:
-		_, ok := b.(*LevelZero)
-		return ok
-	case *LevelSucc:
-		b, ok := b.(*LevelSucc)
-		return ok && LevelEqual(a.Of, b.Of)
-	case *LevelMax:
-		b, ok := b.(*LevelMax)
-		return ok && LevelEqual(a.L, b.L) && LevelEqual(a.R, b.R)
-	case *LevelIMax:
-		b, ok := b.(*LevelIMax)
-		return ok && LevelEqual(a.L, b.L) && LevelEqual(a.R, b.R)
-	case *LevelParam:
-		b, ok := b.(*LevelParam)
-		return ok && a.Name == b.Name
-	}
-	return false
 }
 
 func levelsEqual(as, bs []Level) bool {
@@ -249,5 +302,5 @@ func LevelLeq(a, b Level) bool {
 
 // LevelEquiv decides whether a and b are equal under every assignment.
 func LevelEquiv(a, b Level) bool {
-	return LevelEqual(a, b) || (LevelLeq(a, b) && LevelLeq(b, a))
+	return a == b || (LevelLeq(a, b) && LevelLeq(b, a))
 }

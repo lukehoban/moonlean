@@ -172,10 +172,35 @@ func (d *InductiveDecl) DeclName() Name {
 type Environment struct {
 	consts     map[Name]*ConstantInfo
 	nextFVarID uint64
+
+	// Types and values of constants instantiated at particular universe
+	// levels. Const nodes are hash-consed, so the key identifies the levels.
+	instCache map[instKey]Expr
+}
+
+type instKey struct {
+	info  *ConstantInfo
+	c     *Const
+	value bool // the value rather than the type
 }
 
 func NewEnvironment() *Environment {
-	return &Environment{consts: map[Name]*ConstantInfo{}}
+	return &Environment{consts: map[Name]*ConstantInfo{}, instCache: map[instKey]Expr{}}
+}
+
+// instantiate returns the type (or value) of info at c's universe levels.
+func (env *Environment) instantiate(info *ConstantInfo, c *Const, value bool) Expr {
+	k := instKey{info, c, value}
+	if r, ok := env.instCache[k]; ok {
+		return r
+	}
+	e := info.Type
+	if value {
+		e = info.Value
+	}
+	r := InstantiateLevelParams(e, info.LevelParams, c.Levels)
+	env.instCache[k] = r
+	return r
 }
 
 func (env *Environment) Get(n Name) (*ConstantInfo, bool) {

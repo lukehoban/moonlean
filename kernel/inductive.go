@@ -308,10 +308,7 @@ func (ic *inductiveChecker) mkRecursor(claimed RecursorDecl) *ConstantInfo {
 	params := fvarsToExprs(ic.params)
 
 	// motive : Π (indices) (t : I params indices), Sort elimLevel
-	ty := ind.Type
-	for _, p := range ic.params {
-		ty = Instantiate(tc.ensurePi(ty).Body, p)
-	}
+	ty := tc.instantiatePis(ind.Type, params)
 	var indices []*FVar
 	for i := 0; i < ind.NumIndices; i++ {
 		pi := tc.ensurePi(ty)

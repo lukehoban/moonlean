@@ -1,9 +1,11 @@
 package kernel
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math/big"
 	"strings"
+	"sync"
 )
 
 // Name is a hierarchical Lean name, stored in its dotted form ("Nat.add").
@@ -21,6 +23,13 @@ const (
 // Expr is a Lean expression. Bound variables use de Bruijn indices; while
 // type checking, binders are opened by replacing them with free variables
 // (FVar) that carry their type ("locally nameless").
+//
+// Every Expr except FVar is hash-consed: the New* constructors return the
+// same pointer for structurally equal terms. So `t == s` is structural
+// equality, and the type checker's pointer-keyed caches hit for any equal
+// term, however it was built. Binder names and binder info are not part of
+// the identity (the kernel ignores them), so alpha-equivalent terms share a
+// node and keep the names of whichever copy was built first.
 type Expr interface{ meta() *exprMeta }
 
 // exprMeta caches facts that let traversals skip whole subterms.
@@ -37,6 +46,7 @@ type BVar struct {
 	Idx int
 }
 
+// FVar is a free variable: an opened binder. FVars are unique by ID.
 type FVar struct {
 	exprMeta
 	ID   uint64
@@ -61,19 +71,25 @@ type App struct {
 	Fn, Arg Expr
 }
 
-type Lam struct {
+// Binding is the shared shape of Lam and Pi: a binder `(Name : Type)` over
+// Body, in which bound variable 0 refers to the binder.
+type Binding struct {
 	exprMeta
 	Name       Name
 	Type, Body Expr
 	Info       BinderInfo
 }
 
-type Pi struct {
-	exprMeta
-	Name       Name
-	Type, Body Expr
-	Info       BinderInfo
+func (b *Binding) binding() *Binding { return b }
+
+// binder is implemented by *Lam and *Pi.
+type binder interface {
+	Expr
+	binding() *Binding
 }
+
+type Lam struct{ Binding } // fun (Name : Type) => Body
+type Pi struct{ Binding }  // (Name : Type) → Body
 
 type Let struct {
 	exprMeta
@@ -115,38 +131,130 @@ func binderMeta(ty, body Expr) exprMeta {
 	return m
 }
 
-func NewBVar(i int) Expr { return &BVar{exprMeta{bvarRange: i + 1}, i} }
+// ---------------------------------------------------------------------------
+// Hash-consing
 
-func NewSort(l Level) Expr { return &Sort{exprMeta{hasLevelParam: levelHasParam(l)}, l} }
-
-func NewConst(n Name, ls []Level) Expr {
-	m := exprMeta{}
-	for _, l := range ls {
-		m.hasLevelParam = m.hasLevelParam || levelHasParam(l)
-	}
-	return &Const{m, n, ls}
+// internTable maps a node's shallow key (its children, which are already
+// interned, plus its own data) to the unique node with that key. Tables are
+// global and never shrink, which is fine for a one-shot checker.
+type internTable[K comparable, V any] struct {
+	mu sync.Mutex
+	m  map[K]V
 }
 
-func NewApp(f, a Expr) Expr { return &App{combine(f.meta(), a.meta()), f, a} }
+func (t *internTable[K, V]) get(k K, mk func() V) V {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if v, ok := t.m[k]; ok {
+		return v
+	}
+	if t.m == nil {
+		t.m = map[K]V{}
+	}
+	v := mk()
+	t.m[k] = v
+	return v
+}
+
+type constKey struct {
+	name   Name
+	levels string // level ids, 4 bytes each
+}
+
+type binderKey struct{ ty, body Expr }
+
+type letKey struct{ ty, val, body Expr }
+
+type natKey struct {
+	small uint64
+	big   string // decimal digits, if the value does not fit in a uint64
+}
+
+type projKey struct {
+	name Name
+	idx  int
+	e    Expr
+}
+
+var (
+	bvars   internTable[int, *BVar]
+	sorts   internTable[Level, *Sort]
+	consts  internTable[constKey, *Const]
+	apps    internTable[[2]Expr, *App]
+	lams    internTable[binderKey, *Lam]
+	pis     internTable[binderKey, *Pi]
+	lets    internTable[letKey, *Let]
+	natLits internTable[natKey, *NatLit]
+	strLits internTable[string, *StrLit]
+	projs   internTable[projKey, *Proj]
+)
+
+func NewBVar(i int) Expr {
+	return bvars.get(i, func() *BVar { return &BVar{exprMeta{bvarRange: i + 1}, i} })
+}
+
+func NewSort(l Level) Expr {
+	return sorts.get(l, func() *Sort { return &Sort{exprMeta{hasLevelParam: levelHasParam(l)}, l} })
+}
+
+func NewConst(n Name, ls []Level) Expr {
+	var ids []byte
+	for _, l := range ls {
+		ids = binary.LittleEndian.AppendUint32(ids, l.id())
+	}
+	return consts.get(constKey{n, string(ids)}, func() *Const {
+		m := exprMeta{}
+		for _, l := range ls {
+			m.hasLevelParam = m.hasLevelParam || levelHasParam(l)
+		}
+		return &Const{m, n, ls}
+	})
+}
+
+func NewApp(f, a Expr) Expr {
+	return apps.get([2]Expr{f, a}, func() *App { return &App{combine(f.meta(), a.meta()), f, a} })
+}
 
 func NewLam(n Name, ty, body Expr, bi BinderInfo) Expr {
-	return &Lam{binderMeta(ty, body), n, ty, body, bi}
+	return lams.get(binderKey{ty, body}, func() *Lam { return &Lam{Binding{binderMeta(ty, body), n, ty, body, bi}} })
 }
 
 func NewPi(n Name, ty, body Expr, bi BinderInfo) Expr {
-	return &Pi{binderMeta(ty, body), n, ty, body, bi}
+	return pis.get(binderKey{ty, body}, func() *Pi { return &Pi{Binding{binderMeta(ty, body), n, ty, body, bi}} })
+}
+
+// rebuildBinder returns a binder of the same kind and name as b.
+func rebuildBinder(b binder, ty, body Expr) Expr {
+	bb := b.binding()
+	if _, ok := b.(*Lam); ok {
+		return NewLam(bb.Name, ty, body, bb.Info)
+	}
+	return NewPi(bb.Name, ty, body, bb.Info)
 }
 
 func NewLet(n Name, ty, val, body Expr) Expr {
-	m := combine(ty.meta(), val.meta(), body.meta())
-	m.bvarRange = max(ty.meta().bvarRange, val.meta().bvarRange, body.meta().bvarRange-1)
-	return &Let{m, n, ty, val, body}
+	return lets.get(letKey{ty, val, body}, func() *Let {
+		m := combine(ty.meta(), val.meta(), body.meta())
+		m.bvarRange = max(ty.meta().bvarRange, val.meta().bvarRange, body.meta().bvarRange-1)
+		return &Let{m, n, ty, val, body}
+	})
 }
 
-func NewNatLit(v *big.Int) Expr { return &NatLit{Val: v} }
-func NewStrLit(s string) Expr   { return &StrLit{Val: s} }
+func NewNatLit(v *big.Int) Expr {
+	k := natKey{small: v.Uint64()}
+	if !v.IsUint64() {
+		k = natKey{big: v.String()}
+	}
+	return natLits.get(k, func() *NatLit { return &NatLit{Val: v} })
+}
 
-func NewProj(s Name, idx int, e Expr) Expr { return &Proj{*e.meta(), s, idx, e} }
+func NewStrLit(s string) Expr {
+	return strLits.get(s, func() *StrLit { return &StrLit{Val: s} })
+}
+
+func NewProj(s Name, idx int, e Expr) Expr {
+	return projs.get(projKey{s, idx, e}, func() *Proj { return &Proj{*e.meta(), s, idx, e} })
+}
 
 func mkApps(f Expr, args ...Expr) Expr {
 	for _, a := range args {
@@ -204,15 +312,11 @@ func rewrite(e Expr, fn func(e Expr, depth int) (Expr, bool)) Expr {
 			if f != e.Fn || a != e.Arg {
 				r = NewApp(f, a)
 			}
-		case *Lam:
-			t, b := visit(e.Type, depth), visit(e.Body, depth+1)
-			if t != e.Type || b != e.Body {
-				r = NewLam(e.Name, t, b, e.Info)
-			}
-		case *Pi:
-			t, b := visit(e.Type, depth), visit(e.Body, depth+1)
-			if t != e.Type || b != e.Body {
-				r = NewPi(e.Name, t, b, e.Info)
+		case binder:
+			b := e.binding()
+			t, body := visit(b.Type, depth), visit(b.Body, depth+1)
+			if t != b.Type || body != b.Body {
+				r = rebuildBinder(e, t, body)
 			}
 		case *Let:
 			t, v, b := visit(e.Type, depth), visit(e.Value, depth), visit(e.Body, depth+1)
@@ -230,35 +334,47 @@ func rewrite(e Expr, fn func(e Expr, depth int) (Expr, bool)) Expr {
 	return visit(e, 0)
 }
 
-// Instantiate replaces bound variable 0 in body with v (which must be closed)
-// and shifts the other loose bound variables down by one.
-func Instantiate(body, v Expr) Expr {
+// instantiateRev substitutes vs for the loose bound variables of body, with
+// the last element replacing #0 (the innermost binder), the one before it #1,
+// and so on. The other loose bound variables are shifted down by len(vs).
+// The vs must be closed. (Lean: instantiate_rev.)
+func instantiateRev(body Expr, vs []Expr) Expr {
+	n := len(vs)
+	if n == 0 || body.meta().bvarRange == 0 {
+		return body
+	}
 	return rewrite(body, func(e Expr, depth int) (Expr, bool) {
 		if e.meta().bvarRange <= depth {
 			return e, true
 		}
 		if b, ok := e.(*BVar); ok {
-			switch {
-			case b.Idx == depth:
-				return v, true
-			case b.Idx > depth:
-				return NewBVar(b.Idx - 1), true
+			if i := b.Idx - depth; i < n {
+				return vs[n-1-i], true
 			}
-			return e, true
+			return NewBVar(b.Idx - n), true
 		}
 		return nil, false
 	})
 }
 
-// Abstract replaces the free variable fv with bound variable 0.
-func Abstract(e Expr, fv *FVar) Expr {
+// Instantiate replaces bound variable 0 in body with v (which must be closed).
+func Instantiate(body, v Expr) Expr { return instantiateRev(body, []Expr{v}) }
+
+// abstractFVars is the inverse of instantiateRev: it replaces fvs[len-1] by
+// #0, fvs[len-2] by #1, and so on.
+func abstractFVars(e Expr, fvs []*FVar) Expr {
+	if len(fvs) == 0 || !e.meta().hasFVar {
+		return e
+	}
 	return rewrite(e, func(e Expr, depth int) (Expr, bool) {
 		if !e.meta().hasFVar {
 			return e, true
 		}
 		if f, ok := e.(*FVar); ok {
-			if f.ID == fv.ID {
-				return NewBVar(depth), true
+			for j := len(fvs) - 1; j >= 0; j-- {
+				if fvs[j].ID == f.ID {
+					return NewBVar(depth + len(fvs) - 1 - j), true
+				}
 			}
 			return e, true
 		}
@@ -268,7 +384,7 @@ func Abstract(e Expr, fv *FVar) Expr {
 
 // InstantiateLevelParams substitutes universe levels for universe parameters.
 func InstantiateLevelParams(e Expr, names []Name, levels []Level) Expr {
-	if len(names) == 0 {
+	if len(names) == 0 || !e.meta().hasLevelParam {
 		return e
 	}
 	return rewrite(e, func(e Expr, depth int) (Expr, bool) {
@@ -290,17 +406,15 @@ func InstantiateLevelParams(e Expr, names []Name, levels []Level) Expr {
 }
 
 // mkPi builds `Π (fvs...), body`, abstracting over the free variables.
-func mkPi(fvs []*FVar, body Expr) Expr {
-	for i := len(fvs) - 1; i >= 0; i-- {
-		body = NewPi(fvs[i].Name, fvs[i].Type, Abstract(body, fvs[i]), fvs[i].Info)
-	}
-	return body
-}
+func mkPi(fvs []*FVar, body Expr) Expr { return mkBinders(NewPi, fvs, body) }
 
 // mkLam builds `fun (fvs...) => body`.
-func mkLam(fvs []*FVar, body Expr) Expr {
+func mkLam(fvs []*FVar, body Expr) Expr { return mkBinders(NewLam, fvs, body) }
+
+func mkBinders(mk func(Name, Expr, Expr, BinderInfo) Expr, fvs []*FVar, body Expr) Expr {
+	body = abstractFVars(body, fvs)
 	for i := len(fvs) - 1; i >= 0; i-- {
-		body = NewLam(fvs[i].Name, fvs[i].Type, Abstract(body, fvs[i]), fvs[i].Info)
+		body = mk(fvs[i].Name, abstractFVars(fvs[i].Type, fvs[:i]), body, fvs[i].Info)
 	}
 	return body
 }
@@ -331,9 +445,12 @@ func occursConst(n Name, e Expr) bool {
 // ---------------------------------------------------------------------------
 // Printing (for error messages)
 
+// ExprString prints e for error messages. Bound variables are shown by the
+// name of their binder.
 func ExprString(e Expr) string {
 	var sb strings.Builder
 	budget := 400
+	var names []Name // binders in scope, innermost last
 	var pr func(e Expr)
 	pr = func(e Expr) {
 		if budget--; budget < 0 {
@@ -342,7 +459,11 @@ func ExprString(e Expr) string {
 		}
 		switch e := e.(type) {
 		case *BVar:
-			fmt.Fprintf(&sb, "#%d", e.Idx)
+			if i := len(names) - 1 - e.Idx; i >= 0 {
+				sb.WriteString(string(names[i]))
+			} else {
+				fmt.Fprintf(&sb, "#%d", e.Idx)
+			}
 		case *FVar:
 			sb.WriteString(string(e.Name))
 		case *Sort:
@@ -365,17 +486,18 @@ func ExprString(e Expr) string {
 				pr(a)
 			}
 			sb.WriteString(")")
-		case *Lam:
-			fmt.Fprintf(&sb, "(fun (%s : ", e.Name)
-			pr(e.Type)
-			sb.WriteString(") => ")
-			pr(e.Body)
-			sb.WriteString(")")
-		case *Pi:
-			fmt.Fprintf(&sb, "((%s : ", e.Name)
-			pr(e.Type)
-			sb.WriteString(") → ")
-			pr(e.Body)
+		case binder:
+			b := e.binding()
+			open, arrow := "(fun (", ") => "
+			if _, ok := e.(*Pi); ok {
+				open, arrow = "((", ") → "
+			}
+			fmt.Fprintf(&sb, "%s%s : ", open, b.Name)
+			pr(b.Type)
+			sb.WriteString(arrow)
+			names = append(names, b.Name)
+			pr(b.Body)
+			names = names[:len(names)-1]
 			sb.WriteString(")")
 		case *Let:
 			fmt.Fprintf(&sb, "(let %s : ", e.Name)
@@ -383,7 +505,9 @@ func ExprString(e Expr) string {
 			sb.WriteString(" := ")
 			pr(e.Value)
 			sb.WriteString("; ")
+			names = append(names, e.Name)
 			pr(e.Body)
+			names = names[:len(names)-1]
 			sb.WriteString(")")
 		case *NatLit:
 			sb.WriteString(e.Val.String())
