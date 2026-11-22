@@ -148,7 +148,21 @@ func (tc *TypeChecker) isDefEqUnfolded(t, s Expr) bool {
 	return tc.isDefEqApp(t, s) ||
 		tc.tryEtaExpansion(t, s) || tc.tryEtaExpansion(s, t) ||
 		tc.tryEtaStruct(t, s) || tc.tryEtaStruct(s, t) ||
+		tc.tryStrLitExpansion(t, s) || tc.tryStrLitExpansion(s, t) ||
 		tc.isDefEqUnitLike(t, s)
+}
+
+// tryStrLitExpansion: "abc" =?= String.ofList l  becomes
+// String.ofList [Char.ofNat 97, ...] =?= String.ofList l.
+func (tc *TypeChecker) tryStrLitExpansion(t, s Expr) bool {
+	lit, ok := t.(*StrLit)
+	if !ok {
+		return false
+	}
+	if a, ok := s.(*App); !ok || a.Fn != NewConst("String.ofList", nil) {
+		return false
+	}
+	return tc.IsDefEq(tc.whnf(strLitToCtor(lit)), s)
 }
 
 func (tc *TypeChecker) unfold(e Expr) Expr {

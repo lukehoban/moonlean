@@ -15,10 +15,11 @@ const (
 	KindInductive
 	KindConstructor
 	KindRecursor
+	KindQuot
 )
 
 func (k ConstantKind) String() string {
-	return [...]string{"axiom", "def", "theorem", "opaque", "inductive", "constructor", "recursor"}[k]
+	return [...]string{"axiom", "def", "theorem", "opaque", "inductive", "constructor", "recursor", "quot"}[k]
 }
 
 // ReducibilityHints guide which side of a definitional equality problem is
@@ -57,6 +58,7 @@ type ConstantInfo struct {
 	Inductive   *InductiveInfo
 	Ctor        *ConstructorInfo
 	Rec         *RecursorInfo
+	Quot        QuotKind // quotient constants
 }
 
 type InductiveInfo struct {
@@ -255,6 +257,8 @@ func (env *Environment) Add(d Declaration) (err error) {
 			Type: d.Type, Value: d.Value}
 	case *InductiveDecl:
 		env.addInductive(d)
+	case *QuotDecl:
+		env.addQuot(d)
 	default:
 		fail("unsupported declaration %T", d)
 	}
