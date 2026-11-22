@@ -3,6 +3,7 @@ package "lukehoban/nael/kernel"
 
 import {
   "moonbitlang/core/bigint",
+  "moonbitlang/core/hashmap",
 }
 
 // Values
@@ -32,12 +33,13 @@ pub suberror KernelError {
 }
 
 // Types and methods
+#derive(Eq, Hash)
 pub(all) enum BinderInfo {
   Default
   Implicit
   StrictImplicit
   InstImplicit
-} derive(Eq, Hash)
+}
 
 pub(all) enum ConstKind {
   Axiom
@@ -47,6 +49,7 @@ pub(all) enum ConstKind {
   Induct(InductVal)
   Ctor(CtorVal)
   Rec(RecVal)
+  Quot(QuotKind)
 }
 
 pub(all) struct ConstantInfo {
@@ -70,10 +73,11 @@ pub(all) enum Decl {
 pub fn Decl::name(Self) -> String
 
 pub struct Env {
-  consts : Map[String, ConstantInfo]
-  inst_cache : Map[(Expr, Bool), Expr]
+  consts : @hashmap.HashMap[String, ConstantInfo]
+  inst_cache : @hashmap.HashMap[(Expr, Bool), Expr]
 }
 pub fn Env::add(Self, Decl) -> Unit raise KernelError
+pub fn Env::get(Self, String) -> ConstantInfo?
 pub fn Env::new() -> Self
 
 pub struct Expr {
@@ -102,13 +106,14 @@ pub(all) struct InductVal {
   is_reflexive : Bool
 }
 
+#derive(Eq, Hash)
 pub(all) enum Level {
   Zero
   Succ(Level)
   Max(Level, Level)
   IMax(Level, Level)
   Param(String)
-} derive(Eq, Hash)
+}
 pub impl Show for Level
 
 pub(all) enum Node {
@@ -123,7 +128,15 @@ pub(all) enum Node {
   NatLit(@bigint.BigInt)
   StrLit(String)
   Proj(String, Int32, Expr)
-} derive(Eq, Hash)
+}
+
+#derive(Eq)
+pub(all) enum QuotKind {
+  QuotType
+  QuotMk
+  QuotLift
+  QuotInd
+}
 
 pub(all) struct RecRule {
   ctor : String

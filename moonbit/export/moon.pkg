@@ -1,5 +1,10 @@
 import {
   "lukehoban/nael/kernel",
-  "moonbitlang/core/bigint",
   "moonbitlang/core/json",
+  "moonbitlang/core/string",
 }
+
+import {
+  "moonbitlang/x/fs",
+  "moonbitlang/core/bigint",
+} for "test"

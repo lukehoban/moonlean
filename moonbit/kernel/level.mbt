@@ -1,12 +1,13 @@
 ///|
 /// A universe level: 0 | succ l | max l1 l2 | imax l1 l2 | u.
+#derive(Eq, Hash)
 pub(all) enum Level {
   Zero
   Succ(Level)
   Max(Level, Level)
   IMax(Level, Level)
   Param(String)
-} derive(Eq, Hash)
+}
 
 ///|
 pub impl Show for Level with fn output(self, out) {

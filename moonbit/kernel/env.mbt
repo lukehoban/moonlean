@@ -34,6 +34,7 @@ pub(all) enum ConstKind {
   Induct(InductVal)
   Ctor(CtorVal)
   Rec(RecVal)
+  Quot(QuotKind) // a built-in quotient constant
 }
 
 ///|
@@ -114,15 +115,15 @@ fn ConstantInfo::rank(self : ConstantInfo) -> Int32 {
 
 ///|
 pub struct Env {
-  consts : Map[String, ConstantInfo]
+  consts : @hashmap.HashMap[String, ConstantInfo]
   // Types (false) and values (true) of constants instantiated at particular
   // universe levels. Const nodes are hash-consed, so the node identifies them.
-  inst_cache : Map[(Expr, Bool), Expr]
+  inst_cache : @hashmap.HashMap[(Expr, Bool), Expr]
 }
 
 ///|
 pub fn Env::new() -> Env {
-  { consts: Map([]), inst_cache: Map([]), }
+  { consts: @hashmap.HashMap([]), inst_cache: @hashmap.HashMap([]), }
 }
 
 ///|
@@ -170,6 +171,7 @@ pub fn Env::add(self : Env, d : Decl) -> Unit raise KernelError {
 ///|
 fn Env::add_decl(self : Env, d : Decl) -> Unit raise KernelError {
   match d {
+    Single({ kind: Quot(k), .. } as c) => self.add_quot(k, c)
     Single(c) => {
       let tc = self.check_header(c.name, c.level_params, c.ty)
       if c.kind is Thm(_) && !tc.is_prop(c.ty) {

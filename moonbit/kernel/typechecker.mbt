@@ -6,11 +6,11 @@
 priv struct TypeChecker {
   env : Env
   level_params : Array[String]
-  infer_cache : Map[Expr, Expr] // types computed with full checking
-  infer_only_cache : Map[Expr, Expr] // types computed without checking
-  whnf_core_cache : Map[Expr, Expr]
-  whnf_cache : Map[Expr, Expr]
-  eqv_cache : Map[(Expr, Expr), Bool] // IsDefEq results, successes and failures
+  infer_cache : @hashmap.HashMap[Expr, Expr] // types computed with full checking
+  infer_only_cache : @hashmap.HashMap[Expr, Expr] // types computed without checking
+  whnf_core_cache : @hashmap.HashMap[Expr, Expr]
+  whnf_cache : @hashmap.HashMap[Expr, Expr]
+  eqv_cache : @hashmap.HashMap[(Expr, Expr), Bool] // IsDefEq results, successes and failures
 }
 
 ///|
@@ -18,11 +18,11 @@ fn TypeChecker::new(env : Env, level_params : Array[String]) -> TypeChecker {
   {
     env,
     level_params,
-    infer_cache: Map([]),
-    infer_only_cache: Map([]),
-    whnf_core_cache: Map([]),
-    whnf_cache: Map([]),
-    eqv_cache: Map([]),
+    infer_cache: @hashmap.HashMap([]),
+    infer_only_cache: @hashmap.HashMap([]),
+    whnf_core_cache: @hashmap.HashMap([]),
+    whnf_cache: @hashmap.HashMap([]),
+    eqv_cache: @hashmap.HashMap([]),
   }
 }
 

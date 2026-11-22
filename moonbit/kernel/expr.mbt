@@ -1,10 +1,11 @@
 ///|
+#derive(Eq, Hash)
 pub(all) enum BinderInfo {
   Default
   Implicit
   StrictImplicit
   InstImplicit
-} derive(Eq, Hash)
+}
 
 ///|
 /// A Lean expression. Bound variables are de Bruijn indices; while type
@@ -36,7 +37,7 @@ pub(all) enum Node {
   NatLit(@bigint.BigInt)
   StrLit(String)
   Proj(String, Int32, Expr) // field idx (0-based) of a value of structure name
-} derive(Eq, Hash)
+}
 
 ///|
 pub impl Eq for Expr with fn equal(a, b) {
@@ -52,7 +53,43 @@ pub impl Hash for Expr with fn hash_combine(self, h) {
 let next_id : Ref[Int32] = Ref(0)
 
 ///|
-let interned : Map[Node, Expr] = Map([])
+/// Node identity for hash-consing: children by id, binder names and info ignored.
+impl Eq for Node with fn equal(a, b) {
+  match (a, b) {
+    (BVar(i), BVar(j)) => i == j
+    (FVar(_), FVar(_)) => physical_equal(a, b)
+    (Sort(l), Sort(m)) => l == m
+    (Const(n, ls), Const(m, ms)) => n == m && ls == ms
+    (App(f, x), App(g, y)) => f == g && x == y
+    (Lam(_, t, b, _), Lam(_, u, c, _)) | (Pi(_, t, b, _), Pi(_, u, c, _)) =>
+      t == u && b == c
+    (Let(_, t, v, b), Let(_, u, w, c)) => t == u && v == w && b == c
+    (NatLit(n), NatLit(m)) => n == m
+    (StrLit(s), StrLit(t)) => s == t
+    (Proj(n, i, s), Proj(m, j, t)) => n == m && i == j && s == t
+    _ => false
+  }
+}
+
+///|
+impl Hash for Node with fn hash_combine(self, h) {
+  match self {
+    BVar(i) => h..combine_int(0).combine_int(i)
+    FVar(n, _, _) => h..combine_int(1).combine(n)
+    Sort(l) => h..combine_int(2).combine(l)
+    Const(n, ls) => h..combine_int(3)..combine(n).combine(ls)
+    App(f, a) => h..combine_int(4)..combine(f).combine(a)
+    Lam(_, t, b, _) => h..combine_int(5)..combine(t).combine(b)
+    Pi(_, t, b, _) => h..combine_int(6)..combine(t).combine(b)
+    Let(_, t, v, b) => h..combine_int(7)..combine(t)..combine(v).combine(b)
+    NatLit(n) => h..combine_int(8).combine(n)
+    StrLit(s) => h..combine_int(9).combine(s)
+    Proj(n, i, s) => h..combine_int(10)..combine(n)..combine_int(i).combine(s)
+  }
+}
+
+///|
+let interned : @hashmap.HashMap[Node, Expr] = @hashmap.HashMap([])
 
 ///|
 fn new_expr(node : Node) -> Expr {
@@ -97,17 +134,11 @@ fn new_expr(node : Node) -> Expr {
 ///|
 /// Returns the unique node for `node` (hash-consing).
 fn mk(node : Node) -> Expr {
-  let key = match node {
-    Lam(_, t, b, _) => Lam("", t, b, Default)
-    Pi(_, t, b, _) => Pi("", t, b, Default)
-    Let(_, t, v, b) => Let("", t, v, b)
-    _ => node
-  }
-  match interned.get(key) {
+  match interned.get(node) {
     Some(e) => e
     None => {
       let e = new_expr(node)
-      interned[key] = e
+      interned[node] = e
       e
     }
   }
@@ -226,7 +257,7 @@ fn Expr::with_binder(self : Expr, ty : Expr, body : Expr) -> Expr {
 /// of binders above it); if it returns Some, that is the result. Results are
 /// cached so shared subterms (exports are DAGs) are visited once.
 fn rewrite(e : Expr, f : (Expr, Int32) -> Expr?) -> Expr {
-  let cache : Map[(Int32, Int32), Expr] = Map([])
+  let cache : @hashmap.HashMap[(Int32, Int32), Expr] = @hashmap.HashMap([])
   fn visit(e : Expr, depth : Int32) -> Expr {
     if f(e, depth) is Some(r) {
       return r
@@ -414,7 +445,7 @@ pub impl Show for Expr with fn output(self, out) {
       Const(n, ls) => {
         out.write_string(n)
         out.write_string(".{")
-        out.write_string(ls.map(Level::to_string).join(", "))
+        out.write_string(ls.map(l => Show::to_string(l)).join(", "))
         out.write_string("}")
       }
       App(_, _) => {

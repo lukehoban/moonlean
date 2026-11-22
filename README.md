@@ -68,45 +68,66 @@ algorithms (hash-consing, batched substitution, the same caches) and the same te
 
 ```sh
 cd moonbit
-moon test --target js
-moon build --target js --release && node _build/js/release/build/cmd/nael/nael.js -v ../tests/lean/basic.ndjson
+moon test --target native   # also: --target wasm-gc, --target js
+moon build --target native --release
+_build/native/release/build/cmd/nael/nael.exe -v ../tests/lean/basic.ndjson
 ```
+
+It builds and passes its tests on the native, wasm-gc and JS backends (moon 0.1.20261119,
+moonc v0.10.22). File IO uses [`moonbitlang/x/fs`](https://mooncakes.io/docs/moonbitlang/x/fs),
+so the same code runs on every backend.
 
 📏 **Size** (non-blank, non-comment lines; `moon fmt` vs `gofmt`):
 
 | | Go | MoonBit |
 | --- | ---: | ---: |
-| level | 239 | 159 |
-| expr (+ intern) | 430 | 358 |
-| env | 236 | 176 |
+| level | 239 | 160 |
+| expr (+ intern) | 430 | 384 |
+| env | 240 | 178 |
 | typechecker | 234 | 248 |
-| whnf | 266 | 233 |
-| defeq | 234 | 245 |
+| whnf | 285 | 251 |
+| defeq | 245 | 259 |
 | inductive | 330 | 365 |
-| export | 332 | 301 |
-| main | 38 | 37 |
-| **total** | **2,339** | **2,122 (−9%)** |
-| characters (non-whitespace) | 48.3k | 41.5k (−14%) |
+| quot | 108 | 121 |
+| export | 341 | 309 |
+| main | 38 | 33 |
+| **total** | **2,490** | **2,308 (−7%)** |
+| characters (non-whitespace) | 53.2k | 46.7k (−12%) |
 
 Sum types and `match` shrink levels, the environment and the parser. `moon fmt` puts each
 parameter of multi-argument methods on its own line, so typechecker, defeq and inductive
 come out longer.
 
-⏱️ **Speed** (`/tmp/init.ndjson`, 414 declarations from Lean's `Init` prelude, best of 5):
+⏱️ **Speed** (best of 5 on an Apple-silicon Mac; `init.ndjson` is 1,200 declarations
+exported from Lean 4.36's `Init` for 49 `Nat`/`Int`/`BitVec`/`List` theorems):
 
-| | Go (native) | MoonBit (JS backend, Node 26) |
-| --- | ---: | ---: |
-| parse | ~22 ms | ~100 ms |
-| check | ~63 ms | ~160 ms |
-| end to end | ~0.09 s | ~0.31 s |
+| export | decls | | Go | MoonBit native |
+| --- | ---: | --- | ---: | ---: |
+| basic | 31 | end to end | 6 ms | 7 ms |
+| strdecide | 413 | parse | 13 ms | 10 ms |
+| | | check | 25 ms | 22 ms |
+| | | end to end | 46 ms | 39 ms |
+| init | 1,200 | parse | 48 ms | 40 ms |
+| | | check | 120 ms | 120 ms |
+| | | end to end | 174 ms | 170 ms |
 
-> ⚠️ Only MoonBit's JS backend could be measured: the native and C backends are not in the
-> open-source toolchain build available here, and the wasm-gc build miscompiles string
-> interpolation. The JS profile is spread out (GC ≈ 15%, hash maps, the JSON parser) with no
-> single hotspot, so native MoonBit would likely be closer to Go (untested).
+Native MoonBit is on par with Go. Go's wall-clock time relies on its concurrent garbage
+collector: with `GOMAXPROCS=1` its check takes ~175 ms (+45%), while MoonBit's reference
+counting runs on one core. On `init`, MoonBit's JS backend (Node 26) takes ~85 ms to parse
+and ~240 ms to check, and wasm-gc (`moon run`) ~60 ms and ~145 ms, though reading the file
+through `moon run`'s wasm host takes another second.
+
+Two changes brought native MoonBit to parity, both closer to what the Go code does:
+`@hashmap.HashMap` (an unordered hash table like Go's `map`) instead of the insertion-ordered
+`Map` for the intern table and caches, and a hand-written `Eq`/`Hash` for `Node` that ignores
+binder names and info, so hash-consing no longer allocates a normalized key per lookup. Both
+profiles are dominated by the intern table (~20%) and memory management.
+
+[`moonbit/bench.sh`](moonbit/bench.sh) regenerates `init.ndjson` (needs `lean` and
+`lean4export`) and reproduces the table; [`moonbit/cmd/bench`](moonbit/cmd/bench) times the
+MoonBit phases.
 
 ## 🚧 Not yet supported
 
 - Mutual and nested inductive types
-- Quotients and string literal expansion in the MoonBit port (Go only for now)
 - Unsafe declarations (rejected)
