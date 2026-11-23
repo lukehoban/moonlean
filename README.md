@@ -125,6 +125,10 @@ exports plus `init.ndjson`: 1,200 declarations exported from Lean 4.36's `Init` 
 Profiles are dominated by interning, substitution (`instantiate`) and freeing each declaration's
 scratch terms.
 
+[`scripts/rh-ladder.sh`](scripts/rh-ladder.sh) measures larger, real exports (`Init`, `Std`,
+`Lean`, Mathlib modules) toward checking the Riemann Hypothesis proof export: declarations,
+export size, failures grouped by message, time and peak RSS, one markdown table row per rung.
+
 ## 🚧 Not yet supported
 
 - Unsafe declarations (rejected)
