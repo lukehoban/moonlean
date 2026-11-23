@@ -39,6 +39,14 @@ Larger targets are checked together with all their `Init` dependencies:
 | [`Mutual.lean`](tests/lean/Mutual.lean): `Even`/`Odd`, `Tm`/`Spine` with mutual structural recursion, a reflexive `Ord'` | [`mutual.ndjson`](tests/lean/mutual.ndjson) (48 decls) | mutual inductive types |
 | [`Nested.lean`](tests/lean/Nested.lean): `Tree` (`List Tree`) with `size … = 4 := by decide`, `Rose` (`Array (Rose α)`), `Expr'`/`Stmt` (`Option (Expr' × Stmt)`), `Lean.Syntax` | [`nested.ndjson`](tests/lean/nested.ndjson) (310 decls) | nested inductive types (`Tree.rec_1`, …) |
 
+🏔️ **All of `Init`** (Lean 4.36.0): `lean4export Init` produces 58,547 declarations (347 MB NDJSON;
+not checked in), and nael checks all of them in ~41 s (6.1 GB peak memory) on an Apple M-series laptop:
+
+```sh
+LEAN_PATH="$(lean --print-libdir)" lean4export Init > /tmp/init.ndjson
+_build/native/release/build/cmd/nael/nael.exe /tmp/init.ndjson
+```
+
 > `test06` is a `def`: Lean rejects it as a `theorem` since `(α : Sort u) → α → α` is not a `Prop`.
 
 ## 🧱 Layout
