@@ -17,20 +17,41 @@ priv struct Parser {
   levels : Array[@kernel.Level?]
   exprs : Array[@kernel.Expr?]
   decls : Array[@kernel.Decl]
+  tokens : Tokens // for fast_line
 }
 
 ///|
 /// Parses an export file and returns its declarations in order.
 pub fn parse(text : String) -> Array[@kernel.Decl] raise ExportError {
+  parse_bytes(@utf8.encode(text))
+}
+
+///|
+/// Parses an export file given as UTF-8 and returns its declarations in order.
+pub fn parse_bytes(data : Bytes) -> Array[@kernel.Decl] raise ExportError {
   let p : Parser = {
     names: [Some("")],
     levels: [Some(Zero)],
     exprs: [],
     decls: [],
+    tokens: Tokens::new(),
   }
-  for i, line in text.split("\n").to_array() {
-    if line.is_empty() {
+  let mut start = 0
+  let mut line_no = 0
+  while start < data.length() {
+    let mut end = start
+    while end < data.length() && data[end] != b'\n' {
+      end += 1
+    }
+    let s = start
+    line_no += 1
+    start = end + 1
+    if s == end || p.fast_line(data, s, end) {
       continue
+    }
+    let i = line_no - 1
+    let line = @utf8.decode(data[s:end]) catch {
+      _ => fail("line \{i + 1}: invalid UTF-8")
     }
     p.parse_line(@json.parse(line, preserve_number_repr=true)) catch {
       ExportError(msg) => fail("line \{i + 1}: \{msg}")

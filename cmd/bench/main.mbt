@@ -8,9 +8,9 @@ fn main {
     @env.exit(2)
   }
   let start = @env.now()
-  let text = try! @fs.read_file_to_string(path)
+  let text = try! @fs.read_file_to_bytes(path)
   let read = @env.now()
-  let decls = try! @export.parse(text)
+  let decls = try! @export.parse_bytes(text)
   let parsed = @env.now()
   let env = @kernel.Env::new()
   for d in decls {

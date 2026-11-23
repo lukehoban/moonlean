@@ -75,13 +75,16 @@ pub fn Decl::name(Self) -> String
 pub struct Env {
   consts : @hashmap.HashMap[String, ConstantInfo]
   inst_cache : @hashmap.HashMap[(Expr, Bool), Expr]
+  added : Array[String]
 }
 pub fn Env::add(Self, Decl) -> Unit raise KernelError
+pub fn Env::add_trusted(Self, Decl) -> Unit raise KernelError
 pub fn Env::get(Self, String) -> ConstantInfo?
 pub fn Env::new() -> Self
 
 pub struct Expr {
   id : Int32
+  hash : Int32
   node : Node
   bvar_range : Int32
   has_fvar : Bool

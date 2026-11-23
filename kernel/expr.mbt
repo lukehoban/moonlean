@@ -18,6 +18,7 @@ pub(all) enum BinderInfo {
 /// info are not part of the identity, so alpha-equivalent terms share a node.
 pub struct Expr {
   id : Int32
+  hash : Int32 // of the node, for the intern table
   node : Node
   bvar_range : Int32 // 1 + largest loose bound variable index (0 = closed)
   has_fvar : Bool
@@ -72,27 +73,141 @@ impl Eq for Node with fn equal(a, b) {
 }
 
 ///|
-impl Hash for Node with fn hash_combine(self, h) {
-  match self {
-    BVar(i) => h..combine_int(0).combine_int(i)
-    FVar(n, _, _) => h..combine_int(1).combine(n)
-    Sort(l) => h..combine_int(2).combine(l)
-    Const(n, ls) => h..combine_int(3)..combine(n).combine(ls)
-    App(f, a) => h..combine_int(4)..combine(f).combine(a)
-    Lam(ty=t, body=b, ..) => h..combine_int(5)..combine(t).combine(b)
-    Pi(ty=t, body=b, ..) => h..combine_int(6)..combine(t).combine(b)
-    Let(_, t, v, b) => h..combine_int(7)..combine(t)..combine(v).combine(b)
-    NatLit(n) => h..combine_int(8).combine(n)
-    StrLit(s) => h..combine_int(9).combine(s)
-    Proj(n, i, s) => h..combine_int(10)..combine(n)..combine_int(i).combine(s)
+fn mix(h : Int32, x : Int32) -> Int32 {
+  let h = (h ^ x) * -1640531535 // 0x9E3779B1
+  h ^ (h >> 15)
+}
+
+///|
+/// The hash of a node, consistent with its Eq: children by id.
+fn node_hash(node : Node) -> Int32 {
+  match node {
+    BVar(i) => mix(1, i)
+    FVar(_, _, _) => 0 // never interned
+    Sort(l) => mix(3, Hash::hash(l))
+    Const(n, ls) => {
+      let mut h = mix(4, Hash::hash(n))
+      for l in ls {
+        h = mix(h, Hash::hash(l))
+      }
+      h
+    }
+    App(f, a) => app_hash(f, a)
+    Lam(ty=t, body=b, ..) => mix(mix(6, t.id), b.id)
+    Pi(ty=t, body=b, ..) => mix(mix(7, t.id), b.id)
+    Let(_, t, v, b) => mix(mix(mix(8, t.id), v.id), b.id)
+    NatLit(n) => mix(9, Hash::hash(n))
+    StrLit(s) => mix(10, Hash::hash(s))
+    Proj(n, i, s) => mix(mix(mix(11, Hash::hash(n)), i), s.id)
   }
 }
 
 ///|
-let interned : @hashmap.HashMap[Node, Expr] = @hashmap.HashMap([])
+fn app_hash(f : Expr, a : Expr) -> Int32 {
+  mix(mix(5, f.id), a.id)
+}
 
 ///|
-fn new_expr(node : Node) -> Expr {
+/// An open-addressing (linear probing) set of interned nodes. The hashes are
+/// kept inline so that probing does not touch the nodes.
+priv struct InternTable {
+  mut hashes : FixedArray[Int32]
+  mut slots : FixedArray[Expr?]
+  mut size : Int32
+}
+
+///|
+fn InternTable::new(capacity : Int32) -> InternTable {
+  {
+    hashes: FixedArray::make(capacity, 0),
+    slots: FixedArray::make(capacity, None),
+    size: 0,
+  }
+}
+
+///|
+fn InternTable::find(self : InternTable, node : Node, h : Int32) -> Expr? {
+  let mask = self.slots.length() - 1
+  let mut i = h & mask
+  while self.slots[i] is Some(e) {
+    if self.hashes[i] == h && e.node == node {
+      return Some(e)
+    }
+    i = (i + 1) & mask
+  }
+  None
+}
+
+///|
+/// `find(App(f, a))` without allocating the node.
+fn InternTable::find_app(
+  self : InternTable,
+  f : Expr,
+  a : Expr,
+  h : Int32,
+) -> Expr? {
+  let mask = self.slots.length() - 1
+  let mut i = h & mask
+  while self.slots[i] is Some(e) {
+    if self.hashes[i] == h && e.node is App(g, b) && g == f && b == a {
+      return Some(e)
+    }
+    i = (i + 1) & mask
+  }
+  None
+}
+
+///|
+fn InternTable::insert(self : InternTable, e : Expr) -> Unit {
+  if (self.size + 1) * 2 > self.slots.length() {
+    let old = self.slots
+    self.hashes = FixedArray::make(old.length() * 2, 0)
+    self.slots = FixedArray::make(old.length() * 2, None)
+    for x in old {
+      if x is Some(x) {
+        self.place(x)
+      }
+    }
+  }
+  self.place(e)
+  self.size += 1
+}
+
+///|
+fn InternTable::place(self : InternTable, e : Expr) -> Unit {
+  let mask = self.slots.length() - 1
+  let mut i = e.hash & mask
+  while self.slots[i] is Some(_) {
+    i = (i + 1) & mask
+  }
+  self.hashes[i] = e.hash
+  self.slots[i] = Some(e)
+}
+
+///|
+/// Interned nodes live in two generations. While a declaration is checked
+/// (see `Env::add`), new nodes go to the scratch table; afterwards the nodes
+/// reachable from the constants the declaration added are promoted to the
+/// permanent table and the rest are dropped. No live term refers to a dropped
+/// node then, so every structure still has a single node.
+let interned : InternTable = InternTable::new(1 << 16)
+
+///|
+let scratch_capacity : Int32 = 1024
+
+///|
+let scratch : Ref[InternTable] = Ref(InternTable::new(scratch_capacity))
+
+///|
+let scratch_active : Ref[Bool] = Ref(false)
+
+///|
+/// Nodes with a larger id were created in the current scratch generation
+/// (none when there is no scratch generation).
+let scratch_base : Ref[Int32] = Ref(2147483647)
+
+///|
+fn new_expr(node : Node, hash : Int32) -> Expr {
   fn max(a : Int32, b : Int32) {
     if a > b {
       a
@@ -101,47 +216,115 @@ fn new_expr(node : Node) -> Expr {
     }
   }
 
-  let (bvar_range, has_fvar, has_lparam) = match node {
-    BVar(i) => (i + 1, false, false)
-    FVar(_, _, _) => (0, true, false)
-    Sort(l) => (0, false, l.has_param())
-    Const(_, ls) => (0, false, ls.iter().any(Level::has_param))
-    NatLit(_) | StrLit(_) => (0, false, false)
-    App(f, a) =>
-      (
-        max(f.bvar_range, a.bvar_range),
-        f.has_fvar || a.has_fvar,
-        f.has_lparam || a.has_lparam,
-      )
-    Lam(ty=t, body=b, ..) | Pi(ty=t, body=b, ..) =>
-      (
-        max(t.bvar_range, b.bvar_range - 1),
-        t.has_fvar || b.has_fvar,
-        t.has_lparam || b.has_lparam,
-      )
-    Let(_, t, v, b) =>
-      (
-        max(max(t.bvar_range, v.bvar_range), b.bvar_range - 1),
-        t.has_fvar || v.has_fvar || b.has_fvar,
-        t.has_lparam || v.has_lparam || b.has_lparam,
-      )
-    Proj(_, _, s) => (s.bvar_range, s.has_fvar, s.has_lparam)
+  let mut bvar_range = 0
+  let mut has_fvar = false
+  let mut has_lparam = false
+  match node {
+    BVar(i) => bvar_range = i + 1
+    FVar(_, _, _) => has_fvar = true
+    Sort(l) => has_lparam = l.has_param()
+    Const(_, ls) => has_lparam = ls.iter().any(Level::has_param)
+    NatLit(_) | StrLit(_) => ()
+    App(f, a) => {
+      bvar_range = max(f.bvar_range, a.bvar_range)
+      has_fvar = f.has_fvar || a.has_fvar
+      has_lparam = f.has_lparam || a.has_lparam
+    }
+    Lam(ty=t, body=b, ..) | Pi(ty=t, body=b, ..) => {
+      bvar_range = max(t.bvar_range, b.bvar_range - 1)
+      has_fvar = t.has_fvar || b.has_fvar
+      has_lparam = t.has_lparam || b.has_lparam
+    }
+    Let(_, t, v, b) => {
+      bvar_range = max(max(t.bvar_range, v.bvar_range), b.bvar_range - 1)
+      has_fvar = t.has_fvar || v.has_fvar || b.has_fvar
+      has_lparam = t.has_lparam || v.has_lparam || b.has_lparam
+    }
+    Proj(_, _, s) => {
+      bvar_range = s.bvar_range
+      has_fvar = s.has_fvar
+      has_lparam = s.has_lparam
+    }
   }
   next_id.val += 1
-  { id: next_id.val, node, bvar_range, has_fvar, has_lparam, }
+  { id: next_id.val, hash, node, bvar_range, has_fvar, has_lparam, }
+}
+
+///|
+fn intern(e : Expr) -> Expr {
+  if scratch_active.val {
+    scratch.val.insert(e)
+  } else {
+    interned.insert(e)
+  }
+  e
 }
 
 ///|
 /// Returns the unique node for `node` (hash-consing).
 fn mk(node : Node) -> Expr {
-  match interned.get(node) {
-    Some(e) => e
-    None => {
-      let e = new_expr(node)
-      interned[node] = e
-      e
-    }
+  let h = node_hash(node)
+  let base = scratch_base.val
+  let may_be_permanent = match node {
+    App(a, b) | Lam(ty=a, body=b, ..) | Pi(ty=a, body=b, ..) =>
+      a.id <= base && b.id <= base
+    Let(_, t, v, b) => t.id <= base && v.id <= base && b.id <= base
+    Proj(_, _, a) => a.id <= base
+    _ => true
   }
+  if may_be_permanent && interned.find(node, h) is Some(e) {
+    return e
+  }
+  if scratch_active.val && scratch.val.find(node, h) is Some(e) {
+    return e
+  }
+  intern(new_expr(node, h))
+}
+
+///|
+/// Starts a scratch generation of interned nodes.
+fn begin_scratch() -> Unit {
+  scratch_active.val = true
+  scratch_base.val = next_id.val
+}
+
+///|
+/// Ends the scratch generation: the nodes reachable from roots are kept, the
+/// other scratch nodes are dropped.
+fn end_scratch(roots : Array[Expr]) -> Unit {
+  let base = scratch_base.val
+  fn promote(e : Expr) -> Unit {
+    if e.id <= base ||
+      e.node is FVar(_, _, _) ||
+      interned.find(e.node, e.hash) is Some(_) {
+      return
+    }
+    match e.node {
+      App(f, a) => {
+        promote(f)
+        promote(a)
+      }
+      Lam(ty=t, body=b, ..) | Pi(ty=t, body=b, ..) => {
+        promote(t)
+        promote(b)
+      }
+      Let(_, t, v, b) => {
+        promote(t)
+        promote(v)
+        promote(b)
+      }
+      Proj(_, _, s) => promote(s)
+      _ => ()
+    }
+    interned.insert(e)
+  }
+
+  for r in roots {
+    promote(r)
+  }
+  scratch_active.val = false
+  scratch_base.val = 2147483647
+  scratch.val = InternTable::new(scratch_capacity)
 }
 
 ///|
@@ -161,7 +344,17 @@ pub fn cnst(n : String, ls : Array[Level]) -> Expr {
 
 ///|
 pub fn app(f : Expr, a : Expr) -> Expr {
-  mk(App(f, a))
+  let h = app_hash(f, a)
+  // Permanent nodes only have permanent children.
+  if f.id <= scratch_base.val &&
+    a.id <= scratch_base.val &&
+    interned.find_app(f, a, h) is Some(e) {
+    return e
+  }
+  if scratch_active.val && scratch.val.find_app(f, a, h) is Some(e) {
+    return e
+  }
+  intern(new_expr(App(f, a), h))
 }
 
 ///|
@@ -197,7 +390,7 @@ pub fn proj(s : String, idx : Int32, e : Expr) -> Expr {
 ///|
 /// A fresh free variable. Not hash-consed: every call makes a new one.
 fn fvar(n : String, ty : Expr, bi : BinderInfo) -> Expr {
-  new_expr(FVar(n, ty, bi))
+  new_expr(FVar(n, ty, bi), 0)
 }
 
 ///|
@@ -253,18 +446,121 @@ fn Expr::with_binder(self : Expr, ty : Expr, body : Expr) -> Expr {
 }
 
 ///|
+/// A map from (node id, depth) to the result of `rewrite`. Caches are reused
+/// across calls (rewrites can nest, hence a pool) so a rewrite of a small
+/// term does not allocate a table.
+priv struct RewriteCache {
+  mut keys : FixedArray[Int64] // -1 for empty slots
+  mut vals : FixedArray[Expr?]
+  used : Array[Int32] // occupied slots, for clearing
+}
+
+///|
+let rewrite_pool : Array[RewriteCache] = []
+
+///|
+let rewrite_cache_max : Int32 = 1 << 16
+
+///|
+fn rewrite_key(e : Expr, depth : Int32) -> Int64 {
+  (e.id.to_int64() << 32) | depth.to_int64()
+}
+
+///|
+fn RewriteCache::acquire() -> RewriteCache {
+  match rewrite_pool.pop() {
+    Some(c) => c
+    None =>
+      {
+        keys: FixedArray::make(64, -1L),
+        vals: FixedArray::make(64, None),
+        used: [],
+      }
+  }
+}
+
+///|
+/// Clears the cache and returns it to the pool (unless it grew large).
+fn RewriteCache::release(self : RewriteCache) -> Unit {
+  if self.keys.length() > rewrite_cache_max {
+    return
+  }
+  for i in self.used {
+    self.keys[i] = -1L
+    self.vals[i] = None
+  }
+  self.used.clear()
+  rewrite_pool.push(self)
+}
+
+///|
+fn rewrite_slot(key : Int64, mask : Int32) -> Int32 {
+  mix(mix(0, (key >> 32).to_int()), key.to_int()) & mask
+}
+
+///|
+fn RewriteCache::get(self : RewriteCache, key : Int64) -> Expr? {
+  let mask = self.keys.length() - 1
+  let mut i = rewrite_slot(key, mask)
+  while self.keys[i] != -1L {
+    if self.keys[i] == key {
+      return self.vals[i]
+    }
+    i = (i + 1) & mask
+  }
+  None
+}
+
+///|
+fn RewriteCache::set(self : RewriteCache, key : Int64, v : Expr) -> Unit {
+  if (self.used.length() + 1) * 2 > self.keys.length() {
+    let keys = self.keys
+    let vals = self.vals
+    let used = self.used.copy()
+    self.keys = FixedArray::make(keys.length() * 2, -1L)
+    self.vals = FixedArray::make(keys.length() * 2, None)
+    self.used.clear()
+    for i in used {
+      self.place(keys[i], vals[i].unwrap())
+    }
+  }
+  self.place(key, v)
+}
+
+///|
+fn RewriteCache::place(self : RewriteCache, key : Int64, v : Expr) -> Unit {
+  let mask = self.keys.length() - 1
+  let mut i = rewrite_slot(key, mask)
+  while self.keys[i] != -1L {
+    i = (i + 1) & mask
+  }
+  self.keys[i] = key
+  self.vals[i] = Some(v)
+  self.used.push(i)
+}
+
+///|
 /// Rebuilds e bottom-up. `f` is called on every subterm first (with the number
 /// of binders above it); if it returns Some, that is the result. Results are
-/// cached so shared subterms (exports are DAGs) are visited once. If `f`
-/// raises, the traversal stops and the error is propagated.
+/// cached so shared subterms (exports are DAGs) are visited once; the cache is
+/// only set up once a rewrite visits more than a few nodes, as most are small.
+/// If `f` raises, the traversal stops and the error is propagated.
 fn rewrite(e : Expr, f : (Expr, Int32) -> Expr? raise?) -> Expr raise? {
-  let cache : @hashmap.HashMap[(Int32, Int32), Expr] = @hashmap.HashMap([])
+  let mut cache : RewriteCache? = None
+  let mut budget = 32 // nodes to visit before caching
   fn visit(e : Expr, depth : Int32) -> Expr raise? {
     if f(e, depth) is Some(r) {
       return r
     }
-    if cache.get((e.id, depth)) is Some(r) {
-      return r
+    let key = rewrite_key(e, depth)
+    match cache {
+      Some(c) => if c.get(key) is Some(r) { return r }
+      None => {
+        budget -= 1
+        if budget < 0 {
+          cache = Some(RewriteCache::acquire())
+        }
+      }
     }
     let r = match e.node {
       App(g, a) => {
@@ -300,10 +596,13 @@ fn rewrite(e : Expr, f : (Expr, Int32) -> Expr? raise?) -> Expr raise? {
       }
       _ => e
     }
-    cache[(e.id, depth)] = r
+    if cache is Some(c) {
+      c.set(key, r)
+    }
     r
   }
 
+  defer (if cache is Some(c) { c.release() })
   visit(e, 0)
 }
 
