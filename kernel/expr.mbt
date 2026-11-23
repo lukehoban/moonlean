@@ -542,17 +542,25 @@ fn RewriteCache::place(self : RewriteCache, key : Int64, v : Expr) -> Unit {
 ///|
 /// Rebuilds e bottom-up. `f` is called on every subterm first (with the number
 /// of binders above it); if it returns Some, that is the result. Results are
-/// cached so shared subterms (exports are DAGs) are visited once. If `f`
-/// raises, the traversal stops and the error is propagated.
+/// cached so shared subterms (exports are DAGs) are visited once; the cache is
+/// only set up once a rewrite visits more than a few nodes, as most are small.
+/// If `f` raises, the traversal stops and the error is propagated.
 fn rewrite(e : Expr, f : (Expr, Int32) -> Expr? raise?) -> Expr raise? {
-  let cache = RewriteCache::acquire()
+  let mut cache : RewriteCache? = None
+  let mut budget = 32 // nodes to visit before caching
   fn visit(e : Expr, depth : Int32) -> Expr raise? {
     if f(e, depth) is Some(r) {
       return r
     }
     let key = rewrite_key(e, depth)
-    if cache.get(key) is Some(r) {
-      return r
+    match cache {
+      Some(c) => if c.get(key) is Some(r) { return r }
+      None => {
+        budget -= 1
+        if budget < 0 {
+          cache = Some(RewriteCache::acquire())
+        }
+      }
     }
     let r = match e.node {
       App(g, a) => {
@@ -588,11 +596,13 @@ fn rewrite(e : Expr, f : (Expr, Int32) -> Expr? raise?) -> Expr raise? {
       }
       _ => e
     }
-    cache.set(key, r)
+    if cache is Some(c) {
+      c.set(key, r)
+    }
     r
   }
 
-  defer cache.release()
+  defer (if cache is Some(c) { c.release() })
   visit(e, 0)
 }
 
