@@ -32,7 +32,7 @@ fn check_no_nested_aux(n : String, e : Expr) -> Unit raise KernelError {
   let is_aux = (n : String) => {
     n == nested_prefix || n.has_prefix(nested_prefix + ".")
   }
-  if find_expr(e, x => {
+  if e.any(x => {
       match x.node {
         Const(c, _) => is_aux(c)
         Proj(s, _, _) => is_aux(s)
@@ -96,7 +96,7 @@ fn Env::elim_nested(self : Env, d : MutualDecl) -> NestedElim raise KernelError 
     t.ctors = t.ctors.map(c => {
       // Fresh parameters for each constructor keep its binder names and infos.
       let (as_, body) = n.open_params(c.ty)
-      let body = rewrite_raise(body, (e, _) => n.replace_if_nested(as_, e))
+      let body = rewrite(body, (e, _) => n.replace_if_nested(as_, e))
       { name: c.name, ty: mk_pi(as_, body), }
     })
     i += 1
@@ -113,7 +113,7 @@ fn NestedElim::open_params(
   let as_ = []
   let mut ty = ty
   for _ in 0..<self.decl.nparams {
-    guard ty.node is Pi(n, dom, body, bi) else {
+    guard ty.node is Pi(name=n, ty=dom, body~, info=bi) else {
       fail(
         "invalid inductive datatype declaration, incorrect number of parameters",
       )
@@ -155,9 +155,7 @@ fn NestedElim::nested_inductive(
   }
   let names = self.decl.names()
   let ds = args[:iv.num_params]
-  if !ds
-    .iter()
-    .any(a => find_expr(a, x => x.node is Const(c, _) && names.contains(c))) {
+  if !ds.iter().any(a => a.any(x => x.node is Const(c, _) && names.contains(c))) {
     return None
   }
   if ds.iter().any(a => a.bvar_range > 0) {
@@ -177,7 +175,7 @@ fn instantiate_params(
 ) -> Expr raise KernelError {
   let mut e = e
   for _ in 0..<args.length() {
-    guard e.node is Pi(_, _, body, _) else {
+    guard e.node is Pi(body~, ..) else {
       fail("invalid nested inductive datatype, ill-formed declaration")
     }
     e = body
@@ -199,14 +197,13 @@ fn replace_prefix(n : String, p : String, r : String) -> String {
 
 ///|
 fn NestedElim::unique_name(self : NestedElim, base : String) -> String {
-  while true {
+  for ;; {
     let r = "\{base}_\{self.next_idx}"
     self.next_idx += 1
     if self.env.get(r) is None {
       return r
     }
   }
-  panic()
 }
 
 ///|
@@ -219,7 +216,9 @@ fn NestedElim::replace_if_nested(
 ) -> Expr? raise KernelError {
   guard self.nested_inductive(e) is Some((_, iv)) else { return None }
   let (f, args) = e.app_args()
-  guard f.node is Const(fname, ls) else { panic() }
+  guard f.node is Const(fname, ls) else {
+    abort("invariant: a nested occurrence is headed by a constant")
+  }
   let ds = args[:iv.num_params]
   let indices = args[iv.num_params:]
   let aux_app = (aux : String) => {
@@ -250,7 +249,11 @@ fn NestedElim::replace_if_nested(
     }
     let ctors = []
     for c_name in jv.ctors {
-      guard self.env.get(c_name) is Some(c) else { panic() }
+      guard self.env.get(c_name) is Some(c) else {
+        abort(
+          "invariant: constructor \{c_name} of \{j_name} is in the environment",
+        )
+      }
       // A constructor not named J.c keeps its name (as in Lean), and then
       // clashes with the existing constructor when declared.
       let aux_c = replace_prefix(c_name, j_name, aux_name)
@@ -273,6 +276,11 @@ fn NestedElim::nested_of(self : NestedElim, aux : String) -> Expr? {
 }
 
 ///|
+fn[T] fail_restore(reason : String) -> T raise KernelError {
+  fail("failed to restore nested inductive types, \{reason}")
+}
+
+///|
 /// Translates e (a type or rule of the auxiliary declaration, starting with
 /// binders for the parameters) back to the nested types: `Iaux As is` becomes
 /// `I Ds is`, `Iaux.c As fields` becomes `I.c Ds fields`, and auxiliary
@@ -282,19 +290,16 @@ fn NestedElim::restore_nested(
   e : Expr,
   rec_names : @hashmap.HashMap[String, String],
 ) -> Expr raise KernelError {
-  let is_pi = e.node is Pi(_, _, _, _)
+  let is_pi = e.node is Pi(..)
   let as_ = []
   let mut e = e
   for _ in self.params {
     match e.node {
-      Pi(n, t, b, bi) | Lam(n, t, b, bi) => {
+      Pi(name=n, ty=t, body=b, info=bi) | Lam(name=n, ty=t, body=b, info=bi) => {
         as_.push(fvar(n, instantiate_rev(t, as_), bi))
         e = b
       }
-      _ =>
-        fail(
-          "failed to restore nested inductive types, fewer binders than parameters",
-        )
+      _ => fail_restore("fewer binders than parameters")
     }
   }
   let e = instantiate_rev(e, as_)
@@ -303,7 +308,7 @@ fn NestedElim::restore_nested(
     instantiate_rev(abstract_fvars(nested, self.params), as_)
   }
   fn restore(e : Expr) -> Expr raise KernelError {
-    rewrite_raise(e, (t, _) => {
+    rewrite(e, (t, _) => {
       if t.node is Const(c, ls) && rec_names.get(c) is Some(r) {
         return Some(cnst(r, ls))
       }
@@ -311,21 +316,21 @@ fn NestedElim::restore_nested(
       guard f.node is Const(fname, _) else { return None }
       if self.nested_of(fname) is Some(nested) {
         if args.length() < np {
-          fail(
-            "failed to restore nested inductive types, auxiliary type is not applied to all parameters",
-          )
+          fail_restore("auxiliary type is not applied to all parameters")
         }
         return Some(mk_apps(with_as(nested), args[np:].map(restore)))
       }
       if self.aux_ctors.get(fname) is Some(c) {
         if args.length() < np {
-          fail(
-            "failed to restore nested inductive types, auxiliary constructor is not applied to all parameters",
-          )
+          fail_restore("auxiliary constructor is not applied to all parameters")
         }
-        guard self.nested_of(c.ty) is Some(nested) else { panic() }
+        guard self.nested_of(c.ty) is Some(nested) else {
+          abort("invariant: \{c.ty} is an auxiliary type")
+        }
         let (i, i_args) = with_as(nested).app_args()
-        guard i.node is Const(_, ils) else { panic() }
+        guard i.node is Const(_, ils) else {
+          abort("invariant: a nested occurrence is headed by a constant")
+        }
         let ctor = mk_apps(cnst(c.orig, ils), i_args)
         return Some(mk_apps(ctor, args[np:].map(restore)))
       }
@@ -372,7 +377,7 @@ fn NestedElim::restore(
           Some(r) => {
             guard self.nested_of(rv.induct) is Some(nested) &&
               nested.head().node is Const(h, _) else {
-              panic()
+              abort("invariant: \{rv.induct} is an auxiliary type")
             }
             (r, h)
           }
@@ -397,7 +402,10 @@ fn NestedElim::restore(
           kind: Rec({ ..rv, induct, rules, }),
         })
       }
-      _ => panic()
+      _ =>
+        abort(
+          "invariant: \{c.name} is an inductive type, constructor or recursor",
+        )
     }
   }
   out

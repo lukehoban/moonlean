@@ -21,7 +21,7 @@ fn TypeChecker::whnf_core(
     _ => {
       let (f0, args) = e.app_args()
       let f = self.whnf_core(f0)
-      if f.node is Lam(_, _, _, _) {
+      if f.node is Lam(..) {
         self.whnf_core(beta(f, args))
       } else if self.reduce_rec(f, args) is Some(v) {
         self.whnf_core(v)
@@ -40,12 +40,7 @@ fn TypeChecker::whnf_core(
 /// Reduces e to weak head normal form, unfolding definitions as needed.
 fn TypeChecker::whnf(self : TypeChecker, e : Expr) -> Expr raise KernelError {
   if e.node
-    is (Sort(_)
-    | Pi(_, _, _, _)
-    | Lam(_, _, _, _)
-    | NatLit(_)
-    | StrLit(_)
-    | FVar(_, _, _)) {
+    is (Sort(_) | Pi(..) | Lam(..) | NatLit(_) | StrLit(_) | FVar(_, _, _)) {
     return e
   }
   if self.whnf_cache.get(e) is Some(r) {

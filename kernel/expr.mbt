@@ -31,8 +31,8 @@ pub(all) enum Node {
   Sort(Level)
   Const(String, Array[Level])
   App(Expr, Expr)
-  Lam(String, Expr, Expr, BinderInfo) // fun (name : type) => body
-  Pi(String, Expr, Expr, BinderInfo) // (name : type) → body
+  Lam(name~ : String, ty~ : Expr, body~ : Expr, info~ : BinderInfo) // fun (name : type) => body
+  Pi(name~ : String, ty~ : Expr, body~ : Expr, info~ : BinderInfo) // (name : type) → body
   Let(String, Expr, Expr, Expr) // let name : type := value; body
   NatLit(@bigint.BigInt)
   StrLit(String)
@@ -61,8 +61,8 @@ impl Eq for Node with fn equal(a, b) {
     (Sort(l), Sort(m)) => l == m
     (Const(n, ls), Const(m, ms)) => n == m && ls == ms
     (App(f, x), App(g, y)) => f == g && x == y
-    (Lam(_, t, b, _), Lam(_, u, c, _)) | (Pi(_, t, b, _), Pi(_, u, c, _)) =>
-      t == u && b == c
+    (Lam(ty=t, body=b, ..), Lam(ty=u, body=c, ..))
+    | (Pi(ty=t, body=b, ..), Pi(ty=u, body=c, ..)) => t == u && b == c
     (Let(_, t, v, b), Let(_, u, w, c)) => t == u && v == w && b == c
     (NatLit(n), NatLit(m)) => n == m
     (StrLit(s), StrLit(t)) => s == t
@@ -79,8 +79,8 @@ impl Hash for Node with fn hash_combine(self, h) {
     Sort(l) => h..combine_int(2).combine(l)
     Const(n, ls) => h..combine_int(3)..combine(n).combine(ls)
     App(f, a) => h..combine_int(4)..combine(f).combine(a)
-    Lam(_, t, b, _) => h..combine_int(5)..combine(t).combine(b)
-    Pi(_, t, b, _) => h..combine_int(6)..combine(t).combine(b)
+    Lam(ty=t, body=b, ..) => h..combine_int(5)..combine(t).combine(b)
+    Pi(ty=t, body=b, ..) => h..combine_int(6)..combine(t).combine(b)
     Let(_, t, v, b) => h..combine_int(7)..combine(t)..combine(v).combine(b)
     NatLit(n) => h..combine_int(8).combine(n)
     StrLit(s) => h..combine_int(9).combine(s)
@@ -113,7 +113,7 @@ fn new_expr(node : Node) -> Expr {
         f.has_fvar || a.has_fvar,
         f.has_lparam || a.has_lparam,
       )
-    Lam(_, t, b, _) | Pi(_, t, b, _) =>
+    Lam(ty=t, body=b, ..) | Pi(ty=t, body=b, ..) =>
       (
         max(t.bvar_range, b.bvar_range - 1),
         t.has_fvar || b.has_fvar,
@@ -166,12 +166,12 @@ pub fn app(f : Expr, a : Expr) -> Expr {
 
 ///|
 pub fn lam(n : String, ty : Expr, body : Expr, bi : BinderInfo) -> Expr {
-  mk(Lam(n, ty, body, bi))
+  mk(Lam(name=n, ty~, body~, info=bi))
 }
 
 ///|
 pub fn pi(n : String, ty : Expr, body : Expr, bi : BinderInfo) -> Expr {
-  mk(Pi(n, ty, body, bi))
+  mk(Pi(name=n, ty~, body~, info=bi))
 }
 
 ///|
@@ -234,7 +234,7 @@ fn Expr::head(self : Expr) -> Expr {
 fn beta(f : Expr, args : ArrayView[Expr]) -> Expr {
   let mut f = f
   let mut i = 0
-  while i < args.length() && f.node is Lam(_, _, body, _) {
+  while i < args.length() && f.node is Lam(body~, ..) {
     f = body
     i += 1
   }
@@ -245,9 +245,9 @@ fn beta(f : Expr, args : ArrayView[Expr]) -> Expr {
 /// Rebuilds a Lam or Pi with a new type and body (keeping it if unchanged).
 fn Expr::with_binder(self : Expr, ty : Expr, body : Expr) -> Expr {
   match self.node {
-    Lam(_, t, b, _) | Pi(_, t, b, _) if t == ty && b == body => self
-    Lam(n, _, _, bi) => lam(n, ty, body, bi)
-    Pi(n, _, _, bi) => pi(n, ty, body, bi)
+    Lam(ty=t, body=b, ..) | Pi(ty=t, body=b, ..) if t == ty && b == body => self
+    Lam(name=n, info=bi, ..) => lam(n, ty, body, bi)
+    Pi(name=n, info=bi, ..) => pi(n, ty, body, bi)
     _ => abort("with_binder: not a binder")
   }
 }
@@ -255,10 +255,11 @@ fn Expr::with_binder(self : Expr, ty : Expr, body : Expr) -> Expr {
 ///|
 /// Rebuilds e bottom-up. `f` is called on every subterm first (with the number
 /// of binders above it); if it returns Some, that is the result. Results are
-/// cached so shared subterms (exports are DAGs) are visited once.
-fn rewrite(e : Expr, f : (Expr, Int32) -> Expr?) -> Expr {
+/// cached so shared subterms (exports are DAGs) are visited once. If `f`
+/// raises, the traversal stops and the error is propagated.
+fn rewrite(e : Expr, f : (Expr, Int32) -> Expr? raise?) -> Expr raise? {
   let cache : @hashmap.HashMap[(Int32, Int32), Expr] = @hashmap.HashMap([])
-  fn visit(e : Expr, depth : Int32) -> Expr {
+  fn visit(e : Expr, depth : Int32) -> Expr raise? {
     if f(e, depth) is Some(r) {
       return r
     }
@@ -275,7 +276,7 @@ fn rewrite(e : Expr, f : (Expr, Int32) -> Expr?) -> Expr {
           app(g1, a1)
         }
       }
-      Lam(_, t, b, _) | Pi(_, t, b, _) =>
+      Lam(ty=t, body=b, ..) | Pi(ty=t, body=b, ..) =>
         e.with_binder(visit(t, depth), visit(b, depth + 1))
       Let(n, t, v, b) => {
         let (t1, v1, b1) = (
@@ -407,46 +408,28 @@ fn mk_binders(
 }
 
 ///|
-/// Whether some subterm of e satisfies pred.
-fn find_expr(e : Expr, pred : (Expr) -> Bool) -> Bool {
-  let mut found = false
-  rewrite(e, (x, _) => {
-    if found {
-      return Some(x)
+/// Whether some subterm of e satisfies pred. Stops at the first match; shared
+/// subterms are visited once.
+fn Expr::any(self : Expr, pred : (Expr) -> Bool) -> Bool {
+  let visited : @hashset.HashSet[Int32] = @hashset.HashSet([])
+  fn go(e : Expr) -> Bool {
+    if pred(e) {
+      return true
     }
-    if pred(x) {
-      found = true
-      return Some(x)
+    if visited.contains(e.id) {
+      return false
     }
-    None
-  })
-  |> ignore
-  found
-}
-
-///|
-/// Like rewrite, for an f that can fail: the first error stops the traversal
-/// and is raised.
-fn rewrite_raise(
-  e : Expr,
-  f : (Expr, Int32) -> Expr? raise KernelError,
-) -> Expr raise KernelError {
-  let mut err : KernelError? = None
-  let r = rewrite(e, (x, depth) => {
-    if err is Some(_) {
-      return Some(x)
+    visited.add(e.id)
+    match e.node {
+      App(f, a) => go(f) || go(a)
+      Lam(ty=t, body=b, ..) | Pi(ty=t, body=b, ..) => go(t) || go(b)
+      Let(_, t, v, b) => go(t) || go(v) || go(b)
+      Proj(_, _, s) => go(s)
+      _ => false
     }
-    f(x, depth) catch {
-      e => {
-        err = Some(e)
-        Some(x)
-      }
-    }
-  })
-  if err is Some(e) {
-    raise e
   }
-  r
+
+  go(self)
 }
 
 ///|
@@ -484,8 +467,8 @@ pub impl Show for Expr with fn output(self, out) {
         }
         out.write_string(")")
       }
-      Lam(n, t, b, _) | Pi(n, t, b, _) => {
-        let is_pi = e.node is Pi(_, _, _, _)
+      Lam(name=n, ty=t, body=b, ..) | Pi(name=n, ty=t, body=b, ..) => {
+        let is_pi = e.node is Pi(..)
         out.write_string(if is_pi { "((\{n} : " } else { "(fun (\{n} : " })
         pr(t)
         out.write_string(if is_pi { ") → " } else { ") => " })

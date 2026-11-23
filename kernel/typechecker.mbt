@@ -62,7 +62,7 @@ fn TypeChecker::infer_core(
     }
     Const(n, ls) => self.infer_const(e, n, ls, only)
     App(_, _) => self.infer_app(e, only)
-    Lam(_, _, _, _) => {
+    Lam(..) => {
       let (fvs, body) = self.open_binders(e, false, ty => {
         if !only {
           self.ensure_sort(self.infer(ty)) |> ignore
@@ -70,7 +70,7 @@ fn TypeChecker::infer_core(
       })
       mk_pi(fvs, self.infer_core(body, only))
     }
-    Pi(_, _, _, _) => self.infer_pi(e, only)
+    Pi(..) => self.infer_pi(e, only)
     Let(_, ty, v, body) => {
       if !only {
         self.ensure_sort(self.infer(ty)) |> ignore
@@ -174,11 +174,13 @@ fn TypeChecker::instantiate_pis(
   let mut t = t
   let mut j = 0 // t's loose bound variables refer to args[j:i]
   for i, a in args {
-    if !(t.node is Pi(_, _, _, _)) {
+    if !(t.node is Pi(..)) {
       t = self.ensure_pi(instantiate_rev(t, args[j:i]))
       j = i
     }
-    guard t.node is Pi(_, dom, body, _) else { panic() }
+    guard t.node is Pi(ty=dom, body~, ..) else {
+      abort("invariant: ensure_pi returns a Pi")
+    }
     if check is Some(check) {
       check(a, instantiate_rev(dom, args[j:i]))
     }
@@ -199,16 +201,13 @@ fn TypeChecker::open_binders(
 ) -> (Array[Expr], Expr) raise KernelError {
   let fvs = []
   let mut e = e
-  while true {
-    match (e.node, is_pi) {
-      (Lam(n, t, b, bi), false) | (Pi(n, t, b, bi), true) => {
-        let ty = instantiate_rev(t, fvs)
-        visit(ty)
-        fvs.push(fvar(n, ty, bi))
-        e = b
-      }
-      _ => break
-    }
+  while (e.node, is_pi)
+        is ((Lam(name=n, ty=t, body=b, info=bi), false)
+        | (Pi(name=n, ty=t, body=b, info=bi), true)) {
+    let ty = instantiate_rev(t, fvs)
+    visit(ty)
+    fvs.push(fvar(n, ty, bi))
+    e = b
   }
   (fvs, instantiate_rev(e, fvs))
 }
@@ -252,13 +251,17 @@ fn TypeChecker::infer_proj(
   let mut t = instantiate_lparams(ctor.ty, ctor.level_params, hls)
   t = self.instantiate_pis(t, args, None)
   for i in 0..<idx {
-    guard self.ensure_pi(t).node is Pi(_, dom, body, _) else { panic() }
+    guard self.ensure_pi(t).node is Pi(ty=dom, body~, ..) else {
+      abort("invariant: ensure_pi returns a Pi")
+    }
     if body.bvar_range > 0 && is_prop_type && !self.is_prop(dom) {
       fail("cannot project data out of a proof: \{e}")
     }
     t = instantiate(body, proj(sname, i, s))
   }
-  guard self.ensure_pi(t).node is Pi(_, field, _, _) else { panic() }
+  guard self.ensure_pi(t).node is Pi(ty=field, ..) else {
+    abort("invariant: ensure_pi returns a Pi")
+  }
   if is_prop_type && !self.is_prop(field) {
     fail("cannot project data out of a proof: \{e}")
   }
@@ -283,11 +286,11 @@ fn TypeChecker::ensure_pi(
   self : TypeChecker,
   t : Expr,
 ) -> Expr raise KernelError {
-  if t.node is Pi(_, _, _, _) {
+  if t.node is Pi(..) {
     return t
   }
   let r = self.whnf(t)
-  guard r.node is Pi(_, _, _, _) else { fail("function expected, got \{t}") }
+  guard r.node is Pi(..) else { fail("function expected, got \{t}") }
   r
 }
 
