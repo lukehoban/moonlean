@@ -13,8 +13,6 @@ pub fn bvar(Int32) -> Expr
 
 pub fn cnst(String, Array[Level]) -> Expr
 
-pub fn interned_count() -> Int32
-
 pub fn lam(String, Expr, Expr, BinderInfo) -> Expr
 
 pub fn let_in(String, Expr, Expr, Expr) -> Expr

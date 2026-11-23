@@ -798,8 +798,3 @@ pub impl Show for Expr with fn output(self, out) {
 
   pr(self)
 }
-
-///|
-pub fn interned_count() -> Int32 {
-  interned.size + scratch.val.size
-}

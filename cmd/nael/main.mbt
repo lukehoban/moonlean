@@ -86,13 +86,13 @@ fn parse_options() -> Options {
 /// Checks the export (or one shard of it) and returns the number of
 /// declarations and how many failed.
 fn check(opts : Options) -> (Int32, Int32) {
-  let text = @fs.read_file_to_string(opts.path) catch {
+  let text = @fs.read_file_to_bytes(opts.path) catch {
     _ => {
       eprintln("cannot read \{opts.path}")
       @env.exit(1)
     }
   }
-  let decls = @export.parse(text) catch {
+  let decls = @export.parse_bytes(text) catch {
     ExportError(msg) => {
       eprintln("parse error: \{msg}")
       @env.exit(1)

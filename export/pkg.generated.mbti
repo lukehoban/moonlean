@@ -8,6 +8,8 @@ import {
 // Values
 pub fn parse(String) -> Array[@kernel.Decl] raise ExportError
 
+pub fn parse_bytes(Bytes) -> Array[@kernel.Decl] raise ExportError
+
 // Errors
 pub suberror ExportError {
   ExportError(String)

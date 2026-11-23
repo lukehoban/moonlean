@@ -2,6 +2,7 @@ import {
   "lukehoban/nael/kernel",
   "moonbitlang/core/json",
   "moonbitlang/core/string",
+  "moonbitlang/core/encoding/utf8",
 }
 
 import {

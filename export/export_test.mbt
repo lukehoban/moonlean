@@ -39,6 +39,21 @@ test "parse reports line" {
 }
 
 ///|
+test "lines outside the fast path's JSON subset" {
+  // Escapes, non-ASCII text, whitespace and large numbers; the axiom's type is
+  // the constant named by the last name, so its name shows what was parsed.
+  let input =
+    #|{"in":1,"str":{"pre":0,"str":"a\"b"}}
+    #|{"in":2,"str":{"pre":1,"str":"α"}}
+    #|{ "in" : 3 , "num" : { "pre" : 2 , "i" : 12345678901 } }
+    #|{"in":4,"str":{"pre":0,"str":"ax"}}
+    #|{"ie":0,"const":{"name":3,"us":[]}}
+    #|{"axiom":{"isUnsafe":false,"levelParams":[],"name":4,"type":0}}
+  guard @export.parse(input) is [Single(c)] else { fail("expected one axiom") }
+  inspect(c.ty, content="a\"b.α.12345678901")
+}
+
+///|
 test "basic export" {
   let env = load_env()
   for i in 1..<=10 {
