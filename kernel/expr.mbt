@@ -165,13 +165,13 @@ pub fn app(f : Expr, a : Expr) -> Expr {
 }
 
 ///|
-pub fn lam(n : String, ty : Expr, body : Expr, bi : BinderInfo) -> Expr {
-  mk(Lam(name=n, ty~, body~, info=bi))
+pub fn lam(name : String, ty : Expr, body : Expr, info : BinderInfo) -> Expr {
+  mk(Lam(name~, ty~, body~, info~))
 }
 
 ///|
-pub fn pi(n : String, ty : Expr, body : Expr, bi : BinderInfo) -> Expr {
-  mk(Pi(name=n, ty~, body~, info=bi))
+pub fn pi(name : String, ty : Expr, body : Expr, info : BinderInfo) -> Expr {
+  mk(Pi(name~, ty~, body~, info~))
 }
 
 ///|
