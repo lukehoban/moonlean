@@ -219,6 +219,25 @@ pub fn Env::add(self : Env, d : Decl) -> Unit raise KernelError {
 }
 
 ///|
+/// Adds a declaration whose type and value are checked elsewhere, as when
+/// several processes share the checking of an export (each declaration is
+/// fully checked by one of them, in an environment with the same constants).
+/// Only axioms, definitions, theorems and opaques are trusted: they are added
+/// exactly as `add` would add them. Inductives (whose constants are generated)
+/// and quotients are cheap to check and always go through `add`.
+pub fn Env::add_trusted(self : Env, d : Decl) -> Unit raise KernelError {
+  match d {
+    Single({ kind: Quot(_), .. }) | Inductive(_, _, _) => self.add(d)
+    Single(c) => {
+      self.check_fresh(c.name) catch {
+        KernelError(msg) => raise KernelError("\{c.name}: \{msg}")
+      }
+      self.consts[c.name] = c
+    }
+  }
+}
+
+///|
 fn Env::add_decl(self : Env, d : Decl) -> Unit raise KernelError {
   match d {
     Single({ kind: Quot(k), .. } as c) => self.add_quot(k, c)

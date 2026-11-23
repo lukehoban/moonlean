@@ -80,6 +80,7 @@ pub struct Env {
   added : Array[String]
 }
 pub fn Env::add(Self, Decl) -> Unit raise KernelError
+pub fn Env::add_trusted(Self, Decl) -> Unit raise KernelError
 pub fn Env::get(Self, String) -> ConstantInfo?
 pub fn Env::new() -> Self
 

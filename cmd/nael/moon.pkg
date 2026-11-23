@@ -2,7 +2,22 @@ import {
   "lukehoban/nael/kernel",
   "lukehoban/nael/export",
   "moonbitlang/core/env",
+  "moonbitlang/core/string",
   "moonbitlang/x/fs",
 }
 
+#cfg(target="native")
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/process",
+}
+
 pkgtype(kind: "executable")
+
+options(
+  "allow-experimental-packages": true,
+  targets: {
+    "main_native.mbt": [ "native" ],
+    "main_other.mbt": [ "not", "native" ],
+  },
+)
