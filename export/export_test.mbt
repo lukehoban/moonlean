@@ -1,0 +1,785 @@
+///|
+fn load_decls(file~ : String = "basic.ndjson") -> Array[@kernel.Decl] raise {
+  @export.parse(@fs.read_file_to_string("tests/lean/\{file}"))
+}
+
+///|
+fn load_env(file~ : String = "basic.ndjson") -> @kernel.Env raise {
+  let env = @kernel.Env::new()
+  for d in load_decls(file~) {
+    env.add(d)
+  }
+  env
+}
+
+///|
+/// The error env.add reports for d, or "" if it is accepted.
+fn add_error(env : @kernel.Env, d : @kernel.Decl) -> String {
+  try {
+    env.add(d)
+    ""
+  } catch {
+    @kernel.KernelError(msg) => msg
+  }
+}
+
+///|
+test "parse reports line" {
+  let input =
+    #|{"in":1,"str":{"pre":0,"str":"x"}}
+    #|{"ie":0,"sort":0}
+    #|{"ie":1,"app":{"fn":0,"arg":7}}
+  let msg = try {
+    @export.parse(input) |> ignore
+    ""
+  } catch {
+    @export.ExportError(msg) => msg
+  }
+  assert_true(msg.contains("line 3: unknown expression index 7"), msg~)
+}
+
+///|
+test "basic export" {
+  let env = load_env()
+  for i in 1..<=10 {
+    let n = if i < 10 { "test0\{i}" } else { "test\{i}" }
+    assert_true(env.get(n) is Some(_), msg="\{n} missing")
+  }
+}
+
+// Expression helpers.
+
+///|
+let prop : @kernel.Expr = @kernel.sort(Zero)
+
+///|
+let one : @kernel.Level = Succ(Zero)
+
+///|
+let nat_ : @kernel.Expr = @kernel.cnst("Nat", [])
+
+///|
+fn pi(n : String, ty : @kernel.Expr, body : @kernel.Expr) -> @kernel.Expr {
+  @kernel.pi(n, ty, body, Default)
+}
+
+///|
+fn lam(n : String, ty : @kernel.Expr, body : @kernel.Expr) -> @kernel.Expr {
+  @kernel.lam(n, ty, body, Default)
+}
+
+///|
+fn bv(i : Int32) -> @kernel.Expr {
+  @kernel.bvar(i)
+}
+
+///|
+fn lit(n : Int32) -> @kernel.Expr {
+  @kernel.nat(@bigint.BigInt::from_int(n))
+}
+
+///|
+fn apps(f : @kernel.Expr, args : Array[@kernel.Expr]) -> @kernel.Expr {
+  args.fold(init=f, @kernel.app)
+}
+
+///|
+fn eq_nat(a : @kernel.Expr, b : @kernel.Expr) -> @kernel.Expr {
+  apps(@kernel.cnst("Eq", [one]), [nat_, a, b])
+}
+
+///|
+fn refl_nat(a : @kernel.Expr) -> @kernel.Expr {
+  apps(@kernel.cnst("Eq.refl", [one]), [nat_, a])
+}
+
+///|
+fn of_nat(n : Int32) -> @kernel.Expr {
+  apps(@kernel.cnst("OfNat.ofNat", [Zero]), [
+    nat_,
+    lit(n),
+    apps(@kernel.cnst("instOfNatNat", []), [lit(n)]),
+  ])
+}
+
+///|
+fn add(a : @kernel.Expr, b : @kernel.Expr) -> @kernel.Expr {
+  let inst = apps(@kernel.cnst("instHAdd", [Zero]), [
+    nat_,
+    @kernel.cnst("instAddNat", []),
+  ])
+  apps(@kernel.cnst("HAdd.hAdd", [Zero, Zero, Zero]), [
+    nat_, nat_, nat_, inst, a, b,
+  ])
+}
+
+///|
+fn succ(e : @kernel.Expr) -> @kernel.Expr {
+  @kernel.app(@kernel.cnst("Nat.succ", []), e)
+}
+
+///|
+fn thm(name : String, ty : @kernel.Expr, value : @kernel.Expr) -> @kernel.Decl {
+  Single({ name, level_params: [], ty, kind: Thm(value), })
+}
+
+///|
+test "accepts" {
+  let env = load_env()
+  // 2 + 2 = 4 by computation on literals
+  env.add(
+    thm(
+      "two_add_two",
+      eq_nat(add(of_nat(2), of_nat(2)), of_nat(4)),
+      refl_nat(of_nat(4)),
+    ),
+  )
+  // n + 1 = Nat.succ n
+  env.add(
+    thm(
+      "add_one",
+      pi("n", nat_, eq_nat(add(bv(0), of_nat(1)), succ(bv(0)))),
+      lam("n", nat_, refl_nat(succ(bv(0)))),
+    ),
+  )
+}
+
+///|
+test "rejects" {
+  let bad = @kernel.cnst("Bad", [])
+  let cases : Array[(@kernel.Decl, String)] = [
+    // (P Q : Prop) → P → Q → P  :=  fun P Q hp hq => hq
+    (
+      thm(
+        "bad_proj",
+        pi("P", prop, pi("Q", prop, pi("hp", bv(1), pi("hq", bv(1), bv(3))))),
+        lam(
+          "P",
+          prop,
+          lam("Q", prop, lam("hp", bv(1), lam("hq", bv(1), bv(0)))),
+        ),
+      ),
+      "expected to have type",
+    ),
+    // (n : Nat) → n + 1 = n  :=  fun n => Eq.refl n
+    (
+      thm(
+        "bad_succ",
+        pi("n", nat_, eq_nat(add(bv(0), of_nat(1)), bv(0))),
+        lam("n", nat_, refl_nat(bv(0))),
+      ),
+      "expected to have type",
+    ),
+    // (n : Nat) → 0 + n = n is true, but not by computation
+    (
+      thm(
+        "bad_zero_add",
+        pi("n", nat_, eq_nat(add(of_nat(0), bv(0)), bv(0))),
+        lam("n", nat_, refl_nat(bv(0))),
+      ),
+      "expected to have type",
+    ),
+    // 2 + 2 = 5
+    (
+      thm(
+        "bad_arith",
+        eq_nat(add(of_nat(2), of_nat(2)), of_nat(5)),
+        refl_nat(of_nat(4)),
+      ),
+      "expected to have type",
+    ),
+    // theorems must be propositions
+    (thm("bad_thm", nat_, lit(0)), "not a proposition"),
+    // universe parameters must be declared
+    (
+      Single({
+        name: "bad_univ",
+        level_params: [],
+        ty: @kernel.sort(Param("v")),
+        kind: Axiom,
+      }),
+      "undeclared universe parameter",
+    ),
+    // names must be fresh
+    (
+      Single({ name: "Nat", level_params: [], ty: prop, kind: Axiom, }),
+      "already been declared",
+    ),
+    // inductive Bad | mk : (Bad → Prop) → Bad
+    (
+      Inductive(
+        [
+          {
+            name: "Bad",
+            level_params: [],
+            ty: @kernel.sort(one),
+            kind: Induct({
+              num_params: 0,
+              num_indices: 0,
+              all: ["Bad"],
+              ctors: ["Bad.mk"],
+              num_nested: 0,
+              is_rec: true,
+              is_reflexive: false,
+            }),
+          },
+        ],
+        [
+          {
+            name: "Bad.mk",
+            level_params: [],
+            ty: pi("f", pi("x", bad, prop), bad),
+            kind: Ctor({ induct: "Bad", idx: 0, num_params: 0, num_fields: 1, }),
+          },
+        ],
+        [
+          {
+            name: "Bad.rec",
+            level_params: [],
+            ty: prop,
+            kind: Rec({
+              induct: "Bad",
+              num_params: 0,
+              num_indices: 0,
+              num_motives: 1,
+              num_minors: 1,
+              rules: [],
+              k: false,
+            }),
+          },
+        ],
+      ),
+      "non positive",
+    ),
+  ]
+  for c in cases {
+    let (decl, want) = c
+    let env = load_env()
+    let msg = add_error(env, decl)
+    assert_true(
+      msg.contains(want),
+      msg="\{decl.name()}: got \{msg}, want \{want}",
+    )
+  }
+}
+
+///|
+/// The kernel must not trust the exporter's recursor rules.
+test "rejects tampered recursor" {
+  let env = @kernel.Env::new()
+  for d in load_decls() {
+    if d is Inductive([{ name: "Nat", .. }], _, [{ kind: Rec(rv), .. }]) {
+      // Make Nat.rec on zero return the succ minor premise.
+      let (r0, r1) = (rv.rules[0], rv.rules[1])
+      rv.rules[0] = { ..r0, rhs: r1.rhs, }
+      rv.rules[1] = { ..r1, rhs: r0.rhs, }
+      let msg = add_error(env, d)
+      assert_true(
+        msg.contains("does not match"),
+        msg="tampered Nat.rec: got \{msg}",
+      )
+      return
+    }
+    env.add(d)
+  }
+  fail("Nat not found")
+}
+
+///|
+/// Checks each theorem against a fresh environment for the export: accepted if
+/// ok, otherwise rejected with a type mismatch.
+fn check_theorems(
+  file : String,
+  cases : Array[@kernel.Decl],
+  ok : Bool,
+) -> Unit raise {
+  let decls = load_decls(file~)
+  for d in cases {
+    let env = @kernel.Env::new()
+    for e in decls {
+      env.add(e)
+    }
+    let msg = add_error(env, d)
+    if ok {
+      assert_eq(msg, "", msg="rejected \{d.name()}")
+    } else {
+      assert_true(
+        msg.contains("expected to have type"),
+        msg="\{d.name()}: got \{msg}, want a type mismatch",
+      )
+    }
+  }
+}
+
+// Quotients (tests/lean/funext.ndjson)
+
+///|
+test "funext export" {
+  let env = load_env(file="funext.ndjson")
+  for
+    n in [
+      "Quot", "Quot.mk", "Quot.lift", "Quot.ind", "Quot.sound", "funext", "funextTarget",
+    ] {
+    assert_true(env.get(n) is Some(_), msg="\{n} missing")
+  }
+}
+
+///|
+/// (h : ∀ a b, a = b → a+1 = b+1) → Quot.lift Nat.succ h (Quot.mk (· = ·) 3) = n
+fn quot_lift_mk(n : Int32) -> @kernel.Decl {
+  let succ_ = @kernel.cnst("Nat.succ", [])
+  let r = lam("a", nat_, lam("b", nat_, eq_nat(bv(1), bv(0))))
+  let h_ty = pi(
+    "a",
+    nat_,
+    pi(
+      "b",
+      nat_,
+      pi(
+        "h",
+        apps(r, [bv(1), bv(0)]),
+        eq_nat(apps(succ_, [bv(2)]), apps(succ_, [bv(1)])),
+      ),
+    ),
+  )
+  let mk = apps(@kernel.cnst("Quot.mk", [one]), [nat_, r, lit(3)])
+  let lift = apps(@kernel.cnst("Quot.lift", [one, one]), [
+    nat_,
+    r,
+    nat_,
+    succ_,
+    bv(0),
+    mk,
+  ])
+  thm(
+    "quot_lift_mk",
+    pi("h", h_ty, eq_nat(lift, lit(n))),
+    lam("h", h_ty, refl_nat(lit(n))),
+  )
+}
+
+///|
+test "Quot.lift reduces" {
+  check_theorems("funext.ndjson", [quot_lift_mk(4)], true)
+  check_theorems("funext.ndjson", [quot_lift_mk(5)], false)
+}
+
+///|
+/// The kernel builds the quotient constants' types itself: an exported
+/// Quot.ind without its induction hypothesis would prove anything about Quot.
+test "rejects tampered Quot.ind" {
+  let env = @kernel.Env::new()
+  for d in load_decls(file="funext.ndjson") {
+    if d is Single({ kind: Quot(QuotInd), level_params, .. } as q) {
+      let u : @kernel.Level = Param(level_params[0])
+      let quot = @kernel.cnst("Quot", [u])
+      let rel = pi("a", bv(0), pi("b", bv(1), prop))
+      // Π {α : Sort u} {r : α → α → Prop} {β : Quot r → Prop} (q : Quot r), β q
+      let ty = pi(
+        "α",
+        @kernel.sort(u),
+        pi(
+          "r",
+          rel,
+          pi(
+            "β",
+            pi("q", apps(quot, [bv(1), bv(0)]), prop),
+            pi("q", apps(quot, [bv(2), bv(1)]), apps(bv(1), [bv(0)])),
+          ),
+        ),
+      )
+      let msg = add_error(env, Single({ ..q, ty, }))
+      assert_true(msg.contains("expected"), msg="tampered Quot.ind: got \{msg}")
+      return
+    }
+    env.add(d)
+  }
+  fail("Quot.ind not found")
+}
+
+// Strings (tests/lean/strdecide.ndjson)
+
+///|
+let string_ : @kernel.Expr = @kernel.cnst("String", [])
+
+///|
+fn eq_str(a : @kernel.Expr, b : @kernel.Expr) -> @kernel.Expr {
+  apps(@kernel.cnst("Eq", [one]), [string_, a, b])
+}
+
+///|
+fn append_str(a : String, b : String) -> @kernel.Expr {
+  let inst = apps(@kernel.cnst("instHAppendOfAppend", [Zero]), [
+    string_,
+    @kernel.cnst("instAppendString", []),
+  ])
+  apps(@kernel.cnst("HAppend.hAppend", [Zero, Zero, Zero]), [
+    string_,
+    string_,
+    string_,
+    inst,
+    @kernel.str(a),
+    @kernel.str(b),
+  ])
+}
+
+///|
+/// a ++ b = c := Eq.refl c
+fn str_refl(a : String, b : String, c : String) -> @kernel.Decl {
+  thm(
+    "refl_\{c}",
+    eq_str(append_str(a, b), @kernel.str(c)),
+    apps(@kernel.cnst("Eq.refl", [one]), [string_, @kernel.str(c)]),
+  )
+}
+
+///|
+/// a ++ b = c := by decide, i.e. Eq.refl true : decide (a ++ b = c) = true
+fn str_decide(a : String, b : String, c : String) -> @kernel.Decl {
+  let lhs = append_str(a, b)
+  let bool_ = @kernel.cnst("Bool", [])
+  let tru = @kernel.cnst("Bool.true", [])
+  let dec = apps(@kernel.cnst("Decidable.decide", []), [
+    eq_str(lhs, @kernel.str(c)),
+    apps(@kernel.cnst("instDecidableEqString", []), [lhs, @kernel.str(c)]),
+  ])
+  thm(
+    "decide_\{c}",
+    apps(@kernel.cnst("Eq", [one]), [bool_, dec, tru]),
+    apps(@kernel.cnst("Eq.refl", [one]), [bool_, tru]),
+  )
+}
+
+///|
+test "strdecide export" {
+  assert_true(
+    load_env(file="strdecide.ndjson").get("strDecideTarget") is Some(_),
+  )
+}
+
+///|
+test "string literals" {
+  check_theorems(
+    "strdecide.ndjson",
+    [
+      str_refl("ab", "c", "abc"),
+      str_refl("", "", ""),
+      str_refl("aé", "😀", "aé😀"), // 1-, 2- and 4-byte UTF-8 encodings
+      str_decide("ab", "c", "abc"),
+    ],
+    true,
+  )
+  check_theorems(
+    "strdecide.ndjson",
+    [
+      str_refl("ab", "c", "abd"),
+      str_refl("ab", "c", "ab"),
+      str_refl("é", "", "e"),
+      str_decide("ab", "c", "abd"),
+    ],
+    false,
+  )
+}
+
+// Mutual and nested inductive types (tests/lean/mutual.ndjson, nested.ndjson)
+
+///|
+test "mutual and nested exports" {
+  let cases = [
+    (
+      "mutual.ndjson",
+      [
+        "Even.rec", "Odd.rec", "Tm.rec", "Spine.rec", "Ord'.rec", "even4", "mutualSize",
+        "ordDepth",
+      ],
+    ),
+    (
+      "nested.ndjson",
+      [
+        "Tree.rec", "Tree.rec_1", "Rose.rec_1", "Rose.rec_2", "Expr'.rec", "Stmt.rec",
+        "Expr'.rec_1", "Lean.Syntax.rec_2", "treeSize", "roseRec", "exprRec", "syntaxRec",
+      ],
+    ),
+  ]
+  for c in cases {
+    let (file, names) = c
+    let env = load_env(file~)
+    for n in names {
+      assert_true(env.get(n) is Some(_), msg="\{file}: \{n} missing")
+    }
+  }
+}
+
+///|
+/// Adds the export's declarations up to the inductive declaration containing
+/// type name, which is first modified by tamper; returns the error from adding
+/// that declaration.
+fn tamper_inductive(
+  file : String,
+  name : String,
+  tamper : (Array[@kernel.ConstantInfo], Array[@kernel.ConstantInfo]) -> Unit raise,
+) -> String raise {
+  let env = @kernel.Env::new()
+  for d in load_decls(file~) {
+    if d is Inductive(types, _, recs) && types.iter().any(t => t.name == name) {
+      tamper(types, recs)
+      return add_error(env, d)
+    }
+    env.add(d)
+  }
+  fail("\{name} not found")
+}
+
+///|
+fn find_rec(recs : Array[@kernel.ConstantInfo], name : String) -> Int32 raise {
+  guard recs.search_by(r => r.name == name) is Some(i) else {
+    fail("\{name} not found")
+  }
+  i
+}
+
+///|
+/// Swaps the right-hand sides of the first two rules of recursor name.
+fn swap_rules(recs : Array[@kernel.ConstantInfo], name : String) -> Unit raise {
+  guard recs[find_rec(recs, name)].kind is Rec(rv) else { fail("not a rec") }
+  let (r0, r1) = (rv.rules[0], rv.rules[1])
+  rv.rules[0] = { ..r0, rhs: r1.rhs, }
+  rv.rules[1] = { ..r1, rhs: r0.rhs, }
+}
+
+///|
+/// The exported recursors of mutual and nested types are checked against the
+/// generated ones, including those of the auxiliary types (Tree.rec_1, on
+/// List Tree).
+test "rejects tampered mutual and nested inductives" {
+  let cases : Array[
+    (
+      String,
+      String,
+      (Array[@kernel.ConstantInfo], Array[@kernel.ConstantInfo]) -> Unit raise,
+      String,
+    ),
+  ] = [
+    (
+      "mutual.ndjson",
+      "Tm",
+      (_, recs) => swap_rules(recs, "Spine.rec"),
+      "does not match",
+    ),
+    (
+      "mutual.ndjson",
+      "Even",
+      (_, recs) => {
+        let (r0, r1) = (recs[0], recs[1])
+        recs[0] = { ..r0, ty: r1.ty, }
+        recs[1] = { ..r1, ty: r0.ty, }
+      },
+      "has type",
+    ),
+    (
+      "mutual.ndjson",
+      "Even",
+      (_, recs) => {
+        recs[find_rec(recs, "Even.rec")] = recs[find_rec(recs, "Odd.rec")]
+      },
+      "duplicate recursor",
+    ),
+    (
+      "nested.ndjson",
+      "Tree",
+      (_, recs) => swap_rules(recs, "Tree.rec_1"),
+      "does not match",
+    ),
+    (
+      "nested.ndjson",
+      "Rose",
+      (_, recs) => recs.remove(find_rec(recs, "Rose.rec_2")) |> ignore,
+      "expected 3 recursors",
+    ),
+    (
+      "nested.ndjson",
+      "Tree",
+      (types, _) => {
+        guard types[0].kind is Induct(iv) else { fail("not an inductive") }
+        types[0] = { ..types[0], kind: Induct({ ..iv, num_nested: 0, }), }
+      },
+      "numNested",
+    ),
+  ]
+  for c in cases {
+    let (file, ty, tamper, want) = c
+    let msg = tamper_inductive(file, ty, tamper)
+    assert_true(
+      msg.contains(want),
+      msg="tampered \{ty}: got \{msg}, want \{want}",
+    )
+  }
+}
+
+///|
+/// inductive name | mk : fields → name, with a dummy exported recursor.
+fn bad_inductive(
+  name : String,
+  num_params~ : Int32 = 0,
+  num_fields : Int32,
+  ty~ : @kernel.Expr = @kernel.sort(one),
+  ctor : (@kernel.Expr) -> @kernel.Expr,
+) -> @kernel.Decl {
+  let self_ = @kernel.cnst(name, [])
+  Inductive(
+    [
+      {
+        name,
+        level_params: [],
+        ty,
+        kind: Induct({
+          num_params,
+          num_indices: 0,
+          all: [name],
+          ctors: [name + ".mk"],
+          num_nested: 0,
+          is_rec: true,
+          is_reflexive: false,
+        }),
+      },
+    ],
+    [
+      {
+        name: name + ".mk",
+        level_params: [],
+        ty: ctor(self_),
+        kind: Ctor({ induct: name, idx: 0, num_params, num_fields, }),
+      },
+    ],
+    [
+      {
+        name: name + ".rec",
+        level_params: [],
+        ty: prop,
+        kind: Rec({
+          induct: name,
+          num_params,
+          num_indices: 0,
+          num_motives: 1,
+          num_minors: 1,
+          rules: [],
+          k: false,
+        }),
+      },
+    ],
+  )
+}
+
+///|
+test "rejects invalid nested inductives" {
+  let list = (e : @kernel.Expr) => apps(@kernel.cnst("List", [Zero]), [e])
+  let cases = [
+    // inductive Bad | mk : List (Bad → Nat) → Bad
+    (
+      bad_inductive("Bad", 1, self_ => {
+        pi("x", list(pi("b", self_, nat_)), self_)
+      }),
+      "non positive",
+    ),
+    // inductive Bad | mk : _nested.List_1 → Bad
+    (
+      bad_inductive("Bad", 1, self_ => {
+        pi("x", @kernel.cnst("_nested.List_1", []), self_)
+      }),
+      "reserved prefix",
+    ),
+    // inductive Bad | mk : (n : Nat) → List (Fin n × Bad) → Bad: the
+    // parameters of a nested occurrence may not depend on fields.
+    (
+      bad_inductive("Bad", 2, self_ => {
+        let prod = apps(@kernel.cnst("Prod", [Zero, Zero]), [
+          apps(@kernel.cnst("Fin", []), [bv(0)]),
+          self_,
+        ])
+        pi("n", nat_, pi("x", list(prod), self_))
+      }),
+      "cannot contain local variables",
+    ),
+    // inductive Bad | mk : List.{} Bad → Bad
+    (
+      bad_inductive("Bad", 1, self_ => {
+        pi("x", apps(@kernel.cnst("List", []), [self_]), self_)
+      }),
+      "incorrect number of universe levels",
+    ),
+  ]
+  for c in cases {
+    let (decl, want) = c
+    let msg = add_error(load_env(file="nested.ndjson"), decl)
+    assert_true(msg.contains(want), msg="got \{msg}, want \{want}")
+  }
+}
+
+///|
+/// inductive B (α : Type) | mk : B Nat → B α: parameters must be uniform.
+test "rejects non-uniform parameters" {
+  let d = bad_inductive(
+    "B",
+    num_params=1,
+    1,
+    ty=pi("α", @kernel.sort(one), @kernel.sort(one)),
+    b => pi("α", @kernel.sort(one), pi("x", apps(b, [nat_]), apps(b, [bv(1)]))),
+  )
+  let msg = add_error(load_env(), d)
+  assert_true(msg.contains("must be applied to the parameters"), msg~)
+}
+
+///|
+/// Nat.zero counts as the literal 0 in Nat acceleration: without it,
+/// Nat.add Nat.zero 2^62 unfolds Nat.add 2^62 times.
+test "Nat.zero literal" {
+  let big = @kernel.nat(@bigint.BigInt::from_int64(1L << 62))
+  let sum = apps(@kernel.cnst("Nat.add", []), [
+    @kernel.cnst("Nat.zero", []),
+    big,
+  ])
+  check_theorems(
+    "basic.ndjson",
+    [thm("zero_add_big", eq_nat(sum, big), refl_nat(big))],
+    true,
+  )
+}
+
+///|
+/// The index of the name `pre.s` in an export, given pre's index.
+fn name_index(text : String, pre : String, s : String) -> String raise {
+  let suffix = ",\"str\":{\"pre\":\{pre},\"str\":\"\{s}\"}}"
+  guard text.find(suffix) is Some(end) else { fail("name \{s} not found") }
+  guard text[:end].rev_find("{\"in\":") is Some(start) else {
+    fail("name \{s} not found")
+  }
+  text[start + 6:end].to_owned()
+}
+
+///|
+/// The kernel does not require constructors to be named after their type. The
+/// auxiliary copies of such constructors keep their names, as in Lean, so they
+/// clash with the originals instead of being restored to some other constant.
+test "rejects nested through oddly named constructor" {
+  let text = @fs.read_file_to_string("tests/lean/nested.ndjson")
+  let two = name_index(text, "0", "Two")
+  let a = name_index(text, two, "a")
+  for name in ["c", "Twoa"] {
+    let renamed = text.replace(
+      old="{\"in\":\{a},\"str\":{\"pre\":\{two},\"str\":\"a\"}}",
+      new="{\"in\":\{a},\"str\":{\"pre\":0,\"str\":\"\{name}\"}}",
+    )
+    let env = @kernel.Env::new()
+    let mut msg = ""
+    for d in @export.parse(renamed) {
+      msg = add_error(env, d)
+      if msg != "" {
+        break
+      }
+    }
+    assert_true(
+      msg.contains("UsesTwo") && msg.contains("already been declared"),
+      msg="Two.a renamed to \{name}: got \{msg}",
+    )
+  }
+}

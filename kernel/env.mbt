@@ -41,6 +41,7 @@ pub(all) enum ConstKind {
 pub(all) struct InductVal {
   num_params : Int32
   num_indices : Int32
+  all : Array[String] // the types of the mutual group
   ctors : Array[String]
   num_nested : Int32
   is_rec : Bool
@@ -129,6 +130,14 @@ pub fn Env::new() -> Env {
 ///|
 pub fn Env::get(self : Env, n : String) -> ConstantInfo? {
   self.consts.get(n)
+}
+
+///|
+/// Removes constant n (used to roll back a failed or rewritten inductive
+/// declaration). Cached instantiations may refer to it, so they are dropped.
+fn Env::remove(self : Env, n : String) -> Unit {
+  self.consts.remove(n)
+  self.inst_cache.clear()
 }
 
 ///|

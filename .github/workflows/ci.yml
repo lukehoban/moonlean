@@ -10,45 +10,15 @@ permissions:
   contents: read
 
 jobs:
-  go:
-    name: Go
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Build
-        run: go build ./...
-      - name: Vet
-        run: go vet ./...
-      - name: Test
-        run: go test ./...
-      - name: Check exports
-        run: |
-          shopt -s nullglob
-          files=(tests/lean/*.ndjson)
-          [ ${#files[@]} -gt 0 ] || { echo "no exports found"; exit 1; }
-          go build -o "$RUNNER_TEMP/nael" ./cmd/nael
-          for f in "${files[@]}"; do
-            echo "::group::$f"
-            "$RUNNER_TEMP/nael" "$f"
-            echo "::endgroup::"
-          done
-
   moonbit:
     name: MoonBit
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: moonbit
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
       - name: Install MoonBit
-        working-directory: .
         run: |
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
@@ -64,6 +34,18 @@ jobs:
       - name: Test (wasm-gc)
         if: ${{ !cancelled() }}
         run: moon test --target wasm-gc
+      - name: Check exports
+        if: ${{ !cancelled() }}
+        run: |
+          shopt -s nullglob
+          files=(tests/lean/*.ndjson)
+          [ ${#files[@]} -gt 0 ] || { echo "no exports found"; exit 1; }
+          moon build --target native --release
+          for f in "${files[@]}"; do
+            echo "::group::$f"
+            _build/native/release/build/cmd/nael/nael.exe "$f"
+            echo "::endgroup::"
+          done
 
   lean-export:
     name: Lean exports up to date

@@ -315,6 +315,11 @@ fn Parser::inductive_type(
     Induct({
       num_params: int(at(c, "numParams")),
       num_indices: int(at(c, "numIndices")),
+      all: if c is Object(m) && m.get("all") is Some(all) {
+        self.list(all, Parser::name)
+      } else {
+        []
+      },
       ctors: self.list(at(c, "ctors"), Parser::name),
       num_nested: int(at(c, "numNested")),
       is_rec: flag(c, "isRec"),

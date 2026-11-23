@@ -102,11 +102,18 @@ fn TypeChecker::lazy_delta_reduction(
   let mut t = t
   let mut s = s
   while true {
-    if self.reduce_nat(t) is Some(v) {
-      return self.is_def_eq(v, s)
+    if self.is_def_eq_nat(t, s) is Some(r) {
+      return r
     }
-    if self.reduce_nat(s) is Some(v) {
-      return self.is_def_eq(t, v)
+    // Like Lean, only evaluate closed Nat terms here: with free variables,
+    // evaluating e.g. the argument of `Nat.succ` could recurse very deeply.
+    if !t.has_fvar && !s.has_fvar {
+      if self.reduce_nat(t) is Some(v) {
+        return self.is_def_eq(v, s)
+      }
+      if self.reduce_nat(s) is Some(v) {
+        return self.is_def_eq(t, v)
+      }
     }
     match (self.delta_info(t), self.delta_info(s)) {
       (None, None) => return self.is_def_eq_unfolded(t, s)

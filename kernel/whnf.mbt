@@ -273,8 +273,10 @@ fn TypeChecker::whnf_nat(
   self : TypeChecker,
   e : Expr,
 ) -> @bigint.BigInt? raise KernelError {
+  // Like Lean, Nat.zero counts as the literal 0.
   match self.whnf(e).node {
     NatLit(v) => Some(v)
+    Const("Nat.zero", _) => Some(0N)
     _ => None
   }
 }
