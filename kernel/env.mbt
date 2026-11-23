@@ -120,16 +120,38 @@ pub struct Env {
   // Types (false) and values (true) of constants instantiated at particular
   // universe levels. Const nodes are hash-consed, so the node identifies them.
   inst_cache : @hashmap.HashMap[(Expr, Bool), Expr]
+  added : Array[String] // constants added by the current declaration
 }
 
 ///|
 pub fn Env::new() -> Env {
-  { consts: @hashmap.HashMap([]), inst_cache: @hashmap.HashMap([]), }
+  { consts: @hashmap.HashMap([]), inst_cache: @hashmap.HashMap([]), added: [], }
 }
 
 ///|
 pub fn Env::get(self : Env, n : String) -> ConstantInfo? {
   self.consts.get(n)
+}
+
+///|
+fn Env::set_const(self : Env, c : ConstantInfo) -> Unit {
+  self.consts[c.name] = c
+  self.added.push(c.name)
+}
+
+///|
+/// The terms stored in a constant.
+fn ConstantInfo::exprs(self : ConstantInfo) -> Array[Expr] {
+  let es = [self.ty]
+  match self.kind {
+    Defn(v, _) | Thm(v) | Opaque(v) => es.push(v)
+    Rec(r) =>
+      for rule in r.rules {
+        es.push(rule.rhs)
+      }
+    _ => ()
+  }
+  es
 }
 
 ///|
@@ -171,9 +193,28 @@ fn[T] fail(msg : String) -> T raise KernelError {
 
 ///|
 /// Type checks a declaration and, if it is valid, adds it to the environment.
+/// Terms created while checking are interned in a scratch generation that is
+/// dropped afterwards, except for the terms of the constants that were added;
+/// caches that may refer to scratch terms are cleared with it.
 pub fn Env::add(self : Env, d : Decl) -> Unit raise KernelError {
-  self.add_decl(d) catch {
-    KernelError(msg) => raise KernelError("\{d.name()}: \{msg}")
+  begin_scratch()
+  let error = try {
+    self.add_decl(d)
+    None
+  } catch {
+    KernelError(msg) => Some(msg)
+  }
+  let roots = []
+  for n in self.added {
+    if self.consts.get(n) is Some(c) {
+      roots.append(c.exprs())
+    }
+  }
+  self.added.clear()
+  self.inst_cache.clear()
+  end_scratch(roots)
+  if error is Some(msg) {
+    raise KernelError("\{d.name()}: \{msg}")
   }
 }
 
@@ -189,7 +230,7 @@ fn Env::add_decl(self : Env, d : Decl) -> Unit raise KernelError {
       if c.value() is Some(v) {
         self.check_value(c.level_params, c.ty, v)
       }
-      self.consts[c.name] = c
+      self.set_const(c)
     }
     Inductive(types, ctors, recs) => self.add_inductive(types, ctors, recs)
   }

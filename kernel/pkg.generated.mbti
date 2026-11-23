@@ -13,6 +13,8 @@ pub fn bvar(Int32) -> Expr
 
 pub fn cnst(String, Array[Level]) -> Expr
 
+pub fn interned_count() -> Int32
+
 pub fn lam(String, Expr, Expr, BinderInfo) -> Expr
 
 pub fn let_in(String, Expr, Expr, Expr) -> Expr
@@ -75,6 +77,7 @@ pub fn Decl::name(Self) -> String
 pub struct Env {
   consts : @hashmap.HashMap[String, ConstantInfo]
   inst_cache : @hashmap.HashMap[(Expr, Bool), Expr]
+  added : Array[String]
 }
 pub fn Env::add(Self, Decl) -> Unit raise KernelError
 pub fn Env::get(Self, String) -> ConstantInfo?
@@ -82,6 +85,7 @@ pub fn Env::new() -> Self
 
 pub struct Expr {
   id : Int32
+  hash : Int32
   node : Node
   bvar_range : Int32
   has_fvar : Bool

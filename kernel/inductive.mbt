@@ -56,7 +56,7 @@ fn Env::add_inductive(
   let added = [] // on failure, remove anything this declaration added
   let add = (c : ConstantInfo) => {
     self.check_fresh(c.name)
-    self.consts[c.name] = c
+    self.set_const(c)
     added.push(c.name)
   }
   try {

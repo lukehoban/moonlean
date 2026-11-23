@@ -54,7 +54,7 @@ fn Env::add_quot(
   if c.ty != expected && !tc.is_def_eq(c.ty, expected) {
     fail("\{c.name} has type\n  \{c.ty}\nexpected\n  \{expected}")
   }
-  self.consts[c.name] = { ..c, ty: expected, }
+  self.set_const({ ..c, ty: expected, })
 }
 
 ///|
