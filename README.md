@@ -19,6 +19,10 @@ _build/native/release/build/cmd/nael/nael.exe -v tests/lean/basic.ndjson
 ```
 
 `-v` prints each declaration as it is checked; `-k` reports failing declarations and keeps going.
+`-j N` (native only) splits checking across N worker processes: each parses the whole export,
+fully checks every Nth declaration and adds the others unchecked, so every declaration is still
+checked once, against the same preceding constants. Memory grows with N (each worker holds the
+environment). With `-k`, a failing declaration is still trusted by the other workers.
 `moon run --target native cmd/nael -- -v tests/lean/basic.ndjson` works too. nael builds and
 passes its tests on the native, wasm-gc and JS backends (moon 0.1.20261119, moonc v0.10.22).
 File IO uses [`moonbitlang/x/fs`](https://mooncakes.io/docs/moonbitlang/x/fs), so the same
@@ -40,7 +44,8 @@ Larger targets are checked together with all their `Init` dependencies:
 | [`Nested.lean`](tests/lean/Nested.lean): `Tree` (`List Tree`) with `size … = 4 := by decide`, `Rose` (`Array (Rose α)`), `Expr'`/`Stmt` (`Option (Expr' × Stmt)`), `Lean.Syntax` | [`nested.ndjson`](tests/lean/nested.ndjson) (310 decls) | nested inductive types (`Tree.rec_1`, …) |
 
 🏔️ **All of `Init`** (Lean 4.36.0): `lean4export Init` produces 58,547 declarations (347 MB NDJSON;
-not checked in), and nael checks all of them in ~41 s (6.1 GB peak memory) on an Apple M-series laptop:
+not checked in), and nael checks all of them in ~25 s (1.2 GB peak memory) on an Apple M-series
+laptop, or ~7 s with `-j 8` (8.8 GB in total):
 
 ```sh
 LEAN_PATH="$(lean --print-libdir)" lean4export Init > /tmp/init.ndjson
@@ -76,10 +81,16 @@ The `*_wbtest.mbt` files test kernel internals.
 
 ## ⚡ Design notes
 
-- **Hash-consing** 🔗: every expression is interned in a `@hashmap.HashMap`, so structurally
+- **Hash-consing** 🔗: every expression is interned in an open-addressing table, so structurally
   equal terms (up to binder names and info) are the same object. Equality is an O(1) id
   comparison, and the id-keyed caches (`whnf`, inference, defeq successes *and* failures) hit
   for any equal term.
+- **Generational interning** ♻️: terms created while checking a declaration go to a scratch
+  table that is dropped when `Env::add` returns, except for the terms of the constants it
+  added, which are promoted to the permanent table. Memory stays proportional to the
+  environment instead of to all the work done checking it.
+- **Parsing** 📄: the export is read as bytes. Name, level and expression lines (nearly all
+  of them) are tokenized into reused buffers; other lines go through `@json.parse`.
 - **Locally nameless** 📛: binders are opened with free variables. Runs of binders are
   opened and closed with one substitution (`instantiate_rev` / `abstract_fvars`) rather
   than one per binder.
@@ -104,14 +115,15 @@ exports plus `init.ndjson`: 1,200 declarations exported from Lean 4.36's `Init` 
 
 | export | decls | parse | check | end to end |
 | --- | ---: | ---: | ---: | ---: |
-| basic | 31 | 0 ms | 1 ms | 6 ms |
-| funext | 33 | 0 ms | 0 ms | 5 ms |
-| mutual | 48 | 1 ms | 2 ms | 7 ms |
-| nested | 310 | 7 ms | 16 ms | 27 ms |
-| strdecide | 413 | 9 ms | 25 ms | 38 ms |
-| init | 1,200 | 37 ms | 125 ms | 166 ms |
+| basic | 31 | 0 ms | 0 ms | 7 ms |
+| funext | 33 | 0 ms | 0 ms | 7 ms |
+| mutual | 48 | 1 ms | 1 ms | 8 ms |
+| nested | 310 | 4 ms | 11 ms | 24 ms |
+| strdecide | 413 | 5 ms | 17 ms | 26 ms |
+| init | 1,200 | 19 ms | 71 ms | 97 ms |
 
-Profiles are dominated by the intern table and memory management.
+Profiles are dominated by interning, substitution (`instantiate`) and freeing each declaration's
+scratch terms.
 
 ## 🚧 Not yet supported
 
