@@ -202,8 +202,9 @@ let scratch : Ref[InternTable] = Ref(InternTable::new(scratch_capacity))
 let scratch_active : Ref[Bool] = Ref(false)
 
 ///|
-/// Nodes with a larger id were created in the current scratch generation.
-let scratch_base : Ref[Int32] = Ref(0)
+/// Nodes with a larger id were created in the current scratch generation
+/// (none when there is no scratch generation).
+let scratch_base : Ref[Int32] = Ref(2147483647)
 
 ///|
 fn new_expr(node : Node, hash : Int32) -> Expr {
@@ -263,7 +264,15 @@ fn intern(e : Expr) -> Expr {
 /// Returns the unique node for `node` (hash-consing).
 fn mk(node : Node) -> Expr {
   let h = node_hash(node)
-  if interned.find(node, h) is Some(e) {
+  let base = scratch_base.val
+  let may_be_permanent = match node {
+    App(a, b) | Lam(ty=a, body=b, ..) | Pi(ty=a, body=b, ..) =>
+      a.id <= base && b.id <= base
+    Let(_, t, v, b) => t.id <= base && v.id <= base && b.id <= base
+    Proj(_, _, a) => a.id <= base
+    _ => true
+  }
+  if may_be_permanent && interned.find(node, h) is Some(e) {
     return e
   }
   if scratch_active.val && scratch.val.find(node, h) is Some(e) {
@@ -283,8 +292,9 @@ fn begin_scratch() -> Unit {
 /// Ends the scratch generation: the nodes reachable from roots are kept, the
 /// other scratch nodes are dropped.
 fn end_scratch(roots : Array[Expr]) -> Unit {
+  let base = scratch_base.val
   fn promote(e : Expr) -> Unit {
-    if e.id <= scratch_base.val ||
+    if e.id <= base ||
       e.node is FVar(_, _, _) ||
       interned.find(e.node, e.hash) is Some(_) {
       return
@@ -313,6 +323,7 @@ fn end_scratch(roots : Array[Expr]) -> Unit {
     promote(r)
   }
   scratch_active.val = false
+  scratch_base.val = 2147483647
   scratch.val = InternTable::new(scratch_capacity)
 }
 
@@ -334,7 +345,10 @@ pub fn cnst(n : String, ls : Array[Level]) -> Expr {
 ///|
 pub fn app(f : Expr, a : Expr) -> Expr {
   let h = app_hash(f, a)
-  if interned.find_app(f, a, h) is Some(e) {
+  // Permanent nodes only have permanent children.
+  if f.id <= scratch_base.val &&
+    a.id <= scratch_base.val &&
+    interned.find_app(f, a, h) is Some(e) {
     return e
   }
   if scratch_active.val && scratch.val.find_app(f, a, h) is Some(e) {
