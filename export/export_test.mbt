@@ -39,6 +39,17 @@ test "parse reports line" {
 }
 
 ///|
+test "empty line object" {
+  let msg = try {
+    @export.parse("{}") |> ignore
+    ""
+  } catch {
+    @export.ExportError(msg) => msg
+  }
+  assert_true(msg.contains("line 1: missing line kind"), msg~)
+}
+
+///|
 test "lines outside the fast path's JSON subset" {
   // Escapes, non-ASCII text, whitespace and large numbers; the axiom's type is
   // the constant named by the last name, so its name shows what was parsed.

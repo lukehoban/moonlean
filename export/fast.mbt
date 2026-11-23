@@ -275,6 +275,9 @@ fn Parser::fast_line(self : Parser, d : Bytes, s : Int32, e : Int32) -> Bool {
   }
   // Exactly two fields: an id and the kind of line.
   let k1 = 1
+  if tk.kind[k1] == TEnd {
+    return false
+  }
   let k2 = tk.skip(k1 + 1)
   if tk.kind[k2] == TEnd || tk.kind[tk.skip(k2 + 1)] != TEnd {
     return false
