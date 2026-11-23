@@ -29,8 +29,7 @@ fn TypeChecker::quick_is_def_eq(
   }
   match (t.node, s.node) {
     (Sort(a), Sort(b)) => Some(a.equiv(b))
-    (Lam(_, _, _, _), Lam(_, _, _, _)) | (Pi(_, _, _, _), Pi(_, _, _, _)) =>
-      Some(self.is_def_eq_binders(t, s))
+    (Lam(..), Lam(..)) | (Pi(..), Pi(..)) => Some(self.is_def_eq_binders(t, s))
     (NatLit(a), NatLit(b)) => Some(a == b)
     (StrLit(a), StrLit(b)) => Some(a == b)
     _ => None
@@ -49,20 +48,16 @@ fn TypeChecker::is_def_eq_binders(
   let subst = []
   let mut t = t
   let mut s = s
-  while true {
-    match (t.node, s.node) {
-      (Lam(n, tt, tb, bi), Lam(_, st, sb, _))
-      | (Pi(n, tt, tb, bi), Pi(_, st, sb, _)) => {
-        let ty = instantiate_rev(tt, subst)
-        if tt != st && !self.is_def_eq(ty, instantiate_rev(st, subst)) {
-          return false
-        }
-        subst.push(fvar(n, ty, bi))
-        t = tb
-        s = sb
-      }
-      _ => break
+  while (t.node, s.node)
+        is ((Lam(name=n, ty=tt, body=tb, info=bi), Lam(ty=st, body=sb, ..))
+        | (Pi(name=n, ty=tt, body=tb, info=bi), Pi(ty=st, body=sb, ..))) {
+    let ty = instantiate_rev(tt, subst)
+    if tt != st && !self.is_def_eq(ty, instantiate_rev(st, subst)) {
+      return false
     }
+    subst.push(fvar(n, ty, bi))
+    t = tb
+    s = sb
   }
   self.is_def_eq(instantiate_rev(t, subst), instantiate_rev(s, subst))
 }
@@ -101,7 +96,7 @@ fn TypeChecker::lazy_delta_reduction(
 ) -> Bool raise KernelError {
   let mut t = t
   let mut s = s
-  while true {
+  for ;; {
     if self.is_def_eq_nat(t, s) is Some(r) {
       return r
     }
@@ -133,7 +128,6 @@ fn TypeChecker::lazy_delta_reduction(
       return r
     }
   }
-  panic()
 }
 
 ///|
@@ -237,10 +231,8 @@ fn TypeChecker::try_eta_expansion(
   t : Expr,
   s : Expr,
 ) -> Bool raise KernelError {
-  guard t.node is Lam(_, _, _, _) && !(s.node is Lam(_, _, _, _)) else {
-    return false
-  }
-  guard self.whnf(self.infer_type(s)).node is Pi(n, dom, _, bi) else {
+  guard t.node is Lam(..) && !(s.node is Lam(..)) else { return false }
+  guard self.whnf(self.infer_type(s)).node is Pi(name=n, ty=dom, info=bi, ..) else {
     return false
   }
   self.is_def_eq(t, lam(n, dom, app(s, bvar(0)), bi))

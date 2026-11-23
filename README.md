@@ -59,7 +59,9 @@ _build/native/release/build/cmd/nael/nael.exe /tmp/init.ndjson
 | [`kernel/typechecker.mbt`](kernel/typechecker.mbt) | Type inference |
 | [`kernel/whnf.mbt`](kernel/whnf.mbt) | Reduction: β, ζ, δ, ι (recursors, incl. K and struct eta; `Quot.lift`/`Quot.ind`), projections, `Nat` literal arithmetic, string literal → `String.ofList` expansion |
 | [`kernel/defeq.mbt`](kernel/defeq.mbt) | Definitional equality: lazy δ, proof irrelevance, η, struct η, string literal expansion, unit-like types |
-| [`kernel/inductive.mbt`](kernel/inductive.mbt) | (Mutual) inductive types: positivity, universe checks, **recursor generation** |
+| [`kernel/inductive.mbt`](kernel/inductive.mbt) | (Mutual) inductive types: positivity, universe checks, constructors |
+| [`kernel/recursor.mbt`](kernel/recursor.mbt) | **Recursor generation** for inductive types |
+| [`kernel/inductive_claimed.mbt`](kernel/inductive_claimed.mbt) | Compares the exported inductive types and recursors with the generated ones |
 | [`kernel/nested.mbt`](kernel/nested.mbt) | Nested inductive types: translated to auxiliary mutual types and back |
 | [`kernel/quot.mbt`](kernel/quot.mbt) | Quotients: `Quot`, `Quot.mk`, `Quot.lift`, `Quot.ind` with kernel-built types, and their reduction |
 | [`export/export.mbt`](export/export.mbt) | NDJSON parser |
