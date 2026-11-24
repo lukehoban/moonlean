@@ -83,52 +83,87 @@ fn parse_options() -> Options {
 }
 
 ///|
-/// Checks the export (or one shard of it) and returns the number of
-/// declarations and how many failed.
-fn check(opts : Options) -> (Int32, Int32) {
-  let text = @fs.read_file_to_bytes(opts.path) catch {
-    _ => {
-      eprintln("cannot read \{opts.path}")
-      @env.exit(1)
-    }
+/// Checks declarations as the parser produces them, so that the export is
+/// streamed: neither the input nor the declarations are kept.
+priv struct Checker {
+  opts : Options
+  parser : @export.Parser
+  env : @kernel.Env
+  mut total : Int32
+  mut failed : Int32
+}
+
+///|
+fn Checker::new(opts : Options) -> Checker {
+  {
+    opts,
+    parser: @export.Parser::new(),
+    env: @kernel.Env::new(),
+    total: 0,
+    failed: 0,
   }
-  let decls = @export.parse_bytes(text) catch {
-    ExportError(msg) => {
-      eprintln("parse error: \{msg}")
-      @env.exit(1)
-    }
+}
+
+///|
+fn Checker::add(self : Checker, d : @kernel.Decl) -> Unit {
+  let opts = self.opts
+  let owned = match opts.shard {
+    Some((k, n)) => self.total % n == k
+    None => true
   }
-  let env = @kernel.Env::new()
-  let mut failed = 0
-  for i, d in decls {
-    let owned = match opts.shard {
-      Some((k, n)) => i % n == k
-      None => true
+  self.total += 1
+  try {
+    if owned {
+      self.env.add(d)
+    } else {
+      self.env.add_trusted(d)
     }
-    try {
+  } catch {
+    KernelError(msg) => {
+      // A declaration is reported by the worker that checks it.
       if owned {
-        env.add(d)
-      } else {
-        env.add_trusted(d)
+        eprintln("error: \{msg}")
+        self.failed += 1
       }
-    } catch {
-      KernelError(msg) => {
-        // A declaration is reported by the worker that checks it.
-        if owned {
-          eprintln("error: \{msg}")
-          failed += 1
-        }
-        if !opts.keep_going {
-          @env.exit(1)
-        }
-        continue
+      if !opts.keep_going {
+        @env.exit(1)
       }
-    }
-    if opts.verbose && owned {
-      println("✓ \{d.name()}")
+      return
     }
   }
-  (decls.length(), failed)
+  if opts.verbose && owned {
+    println("✓ \{d.name()}")
+  }
+}
+
+///|
+fn parse_error(msg : String) -> Unit {
+  eprintln("parse error: \{msg}")
+  @env.exit(1)
+}
+
+///|
+/// Parses and checks the next data[:len] bytes of the export.
+fn Checker::feed(self : Checker, data : Bytes, len : Int32) -> Unit {
+  self.parser.feed(data, len~, d => self.add(d)) catch {
+    ExportError(msg) => parse_error(msg)
+  }
+}
+
+///|
+/// Finishes the export and returns the number of declarations and how many
+/// failed.
+fn Checker::finish(self : Checker) -> (Int32, Int32) {
+  self.parser.finish(d => self.add(d)) catch {
+    ExportError(msg) => parse_error(msg)
+  }
+  (self.total, self.failed)
+}
+
+///|
+fn cannot_read(path : String) -> Unit {
+  eprintln("cannot read \{path}")
+  @env.exit(1)
 }
 
 ///|
@@ -141,9 +176,9 @@ fn report(total : Int32, failed : Int32) -> Unit {
 }
 
 ///|
-/// Runs the checks in this process: the whole export, or one shard of it.
-fn run_here(opts : Options) -> Unit {
-  let (total, failed) = check(opts)
+/// Reports the result of the checks in this process: the whole export, or
+/// one shard of it.
+fn finish_here(opts : Options, total : Int32, failed : Int32) -> Unit {
   if opts.shard is Some(_) {
     // Read by the parent process (see run_jobs).
     println("shard: \{total} \{failed}")

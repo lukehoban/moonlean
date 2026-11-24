@@ -5,5 +5,16 @@ fn main {
     eprintln("nael: -j is only supported by the native build")
     @env.exit(2)
   }
-  run_here(opts)
+  // Without native file IO the export is read whole, then fed to the
+  // streaming checker in one piece.
+  let c = Checker::new(opts)
+  let text = @fs.read_file_to_bytes(opts.path) catch {
+    _ => {
+      cannot_read(opts.path)
+      return
+    }
+  }
+  c.feed(text, text.length())
+  let (total, failed) = c.finish()
+  finish_here(opts, total, failed)
 }

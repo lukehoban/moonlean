@@ -2,10 +2,58 @@
 async fn main {
   let opts = parse_options()
   if opts.jobs <= 1 || opts.shard is Some(_) {
-    run_here(opts)
+    let (total, failed) = check(opts)
+    finish_here(opts, total, failed)
     return
   }
   run_jobs(opts)
+}
+
+///|
+/// The size of the chunks the export is read in.
+const CHUNK = 16777216
+
+///|
+/// Streams the export in chunks through a Checker, so exports of any size
+/// can be checked (the whole file would not even fit in a Bytes beyond 2 GiB).
+async fn check(opts : Options) -> (Int32, Int32) {
+  let c = Checker::new(opts)
+  let f = @afs.open(opts.path, mode=ReadOnly) catch {
+    _ => {
+      cannot_read(opts.path)
+      return (0, 0)
+    }
+  }
+  // One buffer is reused for every chunk: the parser copies what it keeps.
+  // Small files get a buffer of their own size (plus one byte, so the end of
+  // the file is seen in the first chunk).
+  let size = f.size() catch { _ => CHUNK.to_int64() }
+  let size = if size < CHUNK.to_int64() { size.to_int() + 1 } else { CHUNK }
+  let buf = FixedArray::make(size, b'\x00')
+  let chunk = buf.unsafe_reinterpret_as_bytes()
+  while true {
+    let mut len = 0
+    while len < size {
+      let n = f.read_into(buf.mut_view(start=len, end=size)) catch {
+        _ => {
+          cannot_read(opts.path)
+          0
+        }
+      }
+      if n == 0 {
+        break
+      }
+      len += n
+    }
+    if len > 0 {
+      c.feed(chunk, len)
+    }
+    if len < size {
+      break
+    }
+  }
+  f.close()
+  c.finish()
 }
 
 ///|
