@@ -25,6 +25,7 @@ options(
   "allow-experimental-packages": true,
   targets: {
     "main_native.mbt": [ "native" ],
+    "main_native_wbtest.mbt": [ "native" ],
     "main_other.mbt": [ "not", "native" ],
   },
 )

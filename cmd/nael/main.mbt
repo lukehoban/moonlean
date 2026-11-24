@@ -10,7 +10,10 @@
 /// stdin), so neither needs the uncompressed export on disk.
 ///
 /// With -k, declarations that fail to check are reported and skipped, and
-/// checking continues (declarations depending on them then fail too).
+/// checking continues. Declarations that then fail only because they use a
+/// constant of a failed declaration are cascades: they are counted, and
+/// listed with -v, but only the root causes are reported as errors and
+/// listed at the end (see Summary).
 ///
 /// With -j N (native only), checking is split across N worker processes,
 /// each started as `nael --shard K/N`: every worker parses the export and adds
@@ -97,8 +100,7 @@ priv struct Checker {
   opts : Options
   parser : @export.Parser
   env : @kernel.Env
-  mut total : Int32
-  mut failed : Int32
+  summary : Summary
 }
 
 ///|
@@ -107,19 +109,20 @@ fn Checker::new(opts : Options) -> Checker {
     opts,
     parser: @export.Parser::new(),
     env: @kernel.Env::new(),
-    total: 0,
-    failed: 0,
+    summary: Summary::new(),
   }
 }
 
 ///|
 fn Checker::add(self : Checker, d : @kernel.Decl) -> Unit {
   let opts = self.opts
+  let s = self.summary
+  let i = s.total
   let owned = match opts.shard {
-    Some((k, n)) => self.total % n == k
+    Some((k, n)) => i % n == k
     None => true
   }
-  self.total += 1
+  s.total += 1
   try {
     if owned {
       self.env.add(d)
@@ -129,9 +132,13 @@ fn Checker::add(self : Checker, d : @kernel.Decl) -> Unit {
   } catch {
     KernelError(msg) => {
       // A declaration is reported by the worker that checks it.
-      if owned {
-        eprintln("error: \{msg}")
-        self.failed += 1
+      match s.fail(i, d, msg, reported=owned) {
+        _ if !owned => ()
+        None => eprintln("error: \{msg}")
+        Some(root) =>
+          if opts.verbose {
+            eprintln("cascade: \{msg} (root cause: \{root})")
+          }
       }
       if !opts.keep_going {
         @env.exit(1)
@@ -159,13 +166,12 @@ fn Checker::feed(self : Checker, data : Bytes, len : Int32) -> Unit {
 }
 
 ///|
-/// Finishes the export and returns the number of declarations and how many
-/// failed.
-fn Checker::finish(self : Checker) -> (Int32, Int32) {
+/// Finishes the export and returns the outcome.
+fn Checker::finish(self : Checker) -> Summary {
   self.parser.finish(d => self.add(d)) catch {
     ExportError(msg) => parse_error(msg)
   }
-  (self.total, self.failed)
+  self.summary
 }
 
 ///|
@@ -175,22 +181,25 @@ fn cannot_read(path : String) -> Unit {
 }
 
 ///|
-fn report(total : Int32, failed : Int32) -> Unit {
-  if failed > 0 {
-    println("checked \{total - failed} declarations, \{failed} failed")
+fn report(s : Summary) -> Unit {
+  for line in s.lines() {
+    println(line)
+  }
+  if s.failed > 0 {
     @env.exit(1)
   }
-  println("checked \{total} declarations")
 }
 
 ///|
 /// Reports the result of the checks in this process: the whole export, or
 /// one shard of it.
-fn finish_here(opts : Options, total : Int32, failed : Int32) -> Unit {
+fn finish_here(opts : Options, s : Summary) -> Unit {
   if opts.shard is Some(_) {
     // Read by the parent process (see run_jobs).
-    println("shard: \{total} \{failed}")
-    @env.exit(if failed > 0 { 1 } else { 0 })
+    for line in s.shard_lines() {
+      println(line)
+    }
+    @env.exit(if s.failed > 0 { 1 } else { 0 })
   }
-  report(total, failed)
+  report(s)
 }
