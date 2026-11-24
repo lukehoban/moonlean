@@ -25,8 +25,9 @@ checked once, against the same preceding constants. Memory grows with N (each wo
 environment). With `-k`, a failing declaration is still trusted by the other workers.
 `moon run --target native cmd/nael -- -v tests/lean/basic.ndjson` works too. nael builds and
 passes its tests on the native, wasm-gc and JS backends (moon 0.1.20261119, moonc v0.10.22).
-File IO uses [`moonbitlang/x/fs`](https://mooncakes.io/docs/moonbitlang/x/fs), so the same
-code runs on every backend.
+The native build streams the export with `moonbitlang/core/async/fs`; the other backends read it
+whole with [`moonbitlang/x/fs`](https://mooncakes.io/docs/moonbitlang/x/fs) and feed it to the
+same streaming parser.
 
 [`tests/lean/Basic.lean`](tests/lean/Basic.lean) contains the first milestone — lambdas and Pi,
 de Bruijn indices, universe polymorphism, `let`/zeta, `Eq.refl`, `▸` (via `Eq.rec`)
@@ -72,7 +73,7 @@ _build/native/release/build/cmd/nael/nael.exe /tmp/init.ndjson
 | [`kernel/inductive_claimed.mbt`](kernel/inductive_claimed.mbt) | Compares the exported inductive types and recursors with the generated ones |
 | [`kernel/nested.mbt`](kernel/nested.mbt) | Nested inductive types: translated to auxiliary mutual types and back |
 | [`kernel/quot.mbt`](kernel/quot.mbt) | Quotients: `Quot`, `Quot.mk`, `Quot.lift`, `Quot.ind` with kernel-built types, and their reduction |
-| [`export/export.mbt`](export/export.mbt) | NDJSON parser |
+| [`export/export.mbt`](export/export.mbt) | Streaming NDJSON parser |
 | [`cmd/nael`](cmd/nael/main.mbt) | Command-line checker |
 | [`cmd/bench`](cmd/bench/main.mbt) | Times reading, parsing and checking an export |
 
@@ -100,6 +101,10 @@ The `*_wbtest.mbt` files test kernel internals.
   environment instead of to all the work done checking it.
 - **Parsing** 📄: the export is read as bytes. Name, level and expression lines (nearly all
   of them) are tokenized into reused buffers; other lines go through `@json.parse`.
+- **Streaming** 🌊: `@export.Parser` is fed the export in chunks (16 MB in the native build) and
+  hands on each declaration as soon as its line is read; `nael` checks it right away and drops
+  it. Neither the input nor the declarations are held in memory, so exports of any size (over
+  2 GiB, e.g. all of Mathlib) can be checked.
 - **Locally nameless** 📛: binders are opened with free variables. Runs of binders are
   opened and closed with one substitution (`instantiate_rev` / `abstract_fvars`) rather
   than one per binder.

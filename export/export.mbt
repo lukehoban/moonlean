@@ -11,13 +11,29 @@ fn[T] fail(msg : String) -> T raise ExportError {
 }
 
 ///|
-/// The name, level and expression tables, indexed by the ids in the file.
-priv struct Parser {
-  names : Array[String?]
-  levels : Array[@kernel.Level?]
-  exprs : Array[@kernel.Expr?]
-  decls : Array[@kernel.Decl]
-  tokens : Tokens // for fast_line
+/// An incremental parser: the name, level and expression tables, indexed by
+/// the ids in the file. Feed it the export in chunks of any size; each
+/// declaration is handed on as soon as its line is complete, so neither the
+/// input nor the declarations need to be held in memory.
+pub struct Parser {
+  priv names : Array[String?]
+  priv levels : Array[@kernel.Level?]
+  priv exprs : Array[@kernel.Expr?]
+  priv tokens : Tokens // for fast_line
+  priv carry : Buffer // an unfinished line from the previous chunk
+  priv mut line_no : Int32
+}
+
+///|
+pub fn Parser::new() -> Parser {
+  {
+    names: [Some("")],
+    levels: [Some(Zero)],
+    exprs: [],
+    tokens: Tokens::new(),
+    carry: Buffer(),
+    line_no: 0,
+  }
 }
 
 ///|
@@ -29,42 +45,98 @@ pub fn parse(text : String) -> Array[@kernel.Decl] raise ExportError {
 ///|
 /// Parses an export file given as UTF-8 and returns its declarations in order.
 pub fn parse_bytes(data : Bytes) -> Array[@kernel.Decl] raise ExportError {
-  let p : Parser = {
-    names: [Some("")],
-    levels: [Some(Zero)],
-    exprs: [],
-    decls: [],
-    tokens: Tokens::new(),
-  }
+  let p = Parser::new()
+  let decls = []
+  p.feed(data, d => decls.push(d))
+  p.finish(d => decls.push(d))
+  decls
+}
+
+///|
+/// Parses the next data[:len] bytes (default: all of data) of the export,
+/// calling on_decl with each declaration completed by them. A line may be
+/// split across chunks. data is not retained, so its buffer may be reused.
+pub fn Parser::feed(
+  self : Parser,
+  data : Bytes,
+  len~ : Int32 = data.length(),
+  on_decl : (@kernel.Decl) -> Unit,
+) -> Unit raise ExportError {
   let mut start = 0
-  let mut line_no = 0
-  while start < data.length() {
-    let mut end = start
-    while end < data.length() && data[end] != b'\n' {
+  if self.carry.length() > 0 {
+    let mut end = 0
+    while end < len && data[end] != b'\n' {
       end += 1
     }
-    let s = start
-    line_no += 1
+    self.carry.write_bytesview(data[0:end])
+    if end == len {
+      return
+    }
+    let line = self.carry.to_bytes()
+    self.carry.reset()
+    self.line(line, 0, line.length(), on_decl)
     start = end + 1
-    if s == end || p.fast_line(data, s, end) {
-      continue
-    }
-    let i = line_no - 1
-    let line = @utf8.decode(data[s:end]) catch {
-      _ => fail("line \{i + 1}: invalid UTF-8")
-    }
-    p.parse_line(@json.parse(line, preserve_number_repr=true)) catch {
-      ExportError(msg) => fail("line \{i + 1}: \{msg}")
-      e => fail("line \{i + 1}: \{e}")
-    }
   }
-  p.decls
+  while start < len {
+    let mut end = start
+    while end < len && data[end] != b'\n' {
+      end += 1
+    }
+    if end == len {
+      self.carry.write_bytesview(data[start:len])
+      return
+    }
+    self.line(data, start, end, on_decl)
+    start = end + 1
+  }
+}
+
+///|
+/// Parses a last line not ended by a newline, if any.
+pub fn Parser::finish(
+  self : Parser,
+  on_decl : (@kernel.Decl) -> Unit,
+) -> Unit raise ExportError {
+  if self.carry.length() > 0 {
+    let line = self.carry.to_bytes()
+    self.carry.reset()
+    self.line(line, 0, line.length(), on_decl)
+  }
+}
+
+///|
+/// Parses the line d[s:e].
+fn Parser::line(
+  self : Parser,
+  d : Bytes,
+  s : Int32,
+  e : Int32,
+  on_decl : (@kernel.Decl) -> Unit,
+) -> Unit raise ExportError {
+  self.line_no += 1
+  if s == e || self.fast_line(d, s, e) {
+    return
+  }
+  let n = self.line_no
+  let line = @utf8.decode(d[s:e]) catch {
+    _ => fail("line \{n}: invalid UTF-8")
+  }
+  let decl = self.parse_line(@json.parse(line, preserve_number_repr=true)) catch {
+    ExportError(msg) => fail("line \{n}: \{msg}")
+    e => fail("line \{n}: \{e}")
+  }
+  if decl is Some(d) {
+    on_decl(d)
+  }
 }
 
 ///|
 /// Each line is an object with an optional id ("in", "il" or "ie") and one
 /// key naming its kind, e.g. `{"ie": 5, "app": {"fn": 3, "arg": 4}}`.
-fn Parser::parse_line(self : Parser, j : Json) -> Unit raise ExportError {
+fn Parser::parse_line(
+  self : Parser,
+  j : Json,
+) -> @kernel.Decl? raise ExportError {
   guard j is Object(m) else { fail("expected an object") }
   let mut id = None
   let mut kind = None
@@ -86,9 +158,10 @@ fn Parser::parse_line(self : Parser, j : Json) -> Unit raise ExportError {
           fail("unsupported export format version")
         }
       } else {
-        self.decls.push(self.parse_decl(k, v))
+        return Some(self.parse_decl(k, v))
       }
   }
+  None
 }
 
 ///|

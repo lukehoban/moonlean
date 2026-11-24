@@ -65,6 +65,54 @@ test "lines outside the fast path's JSON subset" {
 }
 
 ///|
+/// Parses data fed to a Parser in chunks of the given size.
+fn parse_chunked(data : Bytes, size : Int32) -> Array[@kernel.Decl] raise {
+  let p = @export.Parser::new()
+  let decls = []
+  let buf = FixedArray::make(size, b'\x00')
+  let chunk = buf.unsafe_reinterpret_as_bytes()
+  for start = 0; start < data.length(); start = start + size {
+    // Reuse one buffer, as the native command does.
+    let len = (data.length() - start).min(size)
+    for i in 0..<len {
+      buf[i] = data[start + i]
+    }
+    p.feed(chunk, len~, d => decls.push(d))
+  }
+  p.finish(d => decls.push(d))
+  decls
+}
+
+///|
+test "parse in chunks" {
+  let data = @fs.read_file_to_bytes("tests/lean/mutual.ndjson")
+  let whole = @export.parse_bytes(data)
+  let names = whole.map(d => d.name())
+  // No trailing newline: the last line is completed by finish.
+  let trimmed = data[:data.length() - 1].to_owned()
+  for size in [1, 2, 3, 7, 64, 1000, 4096, data.length()] {
+    let env = @kernel.Env::new()
+    let decls = parse_chunked(trimmed, size)
+    assert_eq(decls.map(d => d.name()), names)
+    for d in decls {
+      env.add(d)
+    }
+  }
+  let msg = try {
+    parse_chunked(
+      b"{\"in\":1,\"str\":{\"pre\":0,\"str\":\"x\"}}\n\n{\"ie\":0,\"bvar\":0}\n{\"ie\":1,\"app\":{\"fn\":0,\"arg\":7}}",
+      5,
+    )
+    |> ignore
+    ""
+  } catch {
+    @export.ExportError(msg) => msg
+    e => "\{e}"
+  }
+  assert_true(msg.contains("line 4: unknown expression index 7"), msg~)
+}
+
+///|
 test "basic export" {
   let env = load_env()
   for i in 1..<=10 {

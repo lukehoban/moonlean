@@ -16,6 +16,12 @@ pub suberror ExportError {
 }
 
 // Types and methods
+pub struct Parser {
+  // private fields
+}
+pub fn Parser::feed(Self, Bytes, len? : Int32, (@kernel.Decl) -> Unit) -> Unit raise ExportError
+pub fn Parser::finish(Self, (@kernel.Decl) -> Unit) -> Unit raise ExportError
+pub fn Parser::new() -> Self
 
 // Type aliases
 
