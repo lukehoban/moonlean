@@ -23,6 +23,14 @@ _build/native/release/build/cmd/nael/nael.exe -v tests/lean/basic.ndjson
 fully checks every Nth declaration and adds the others unchecked, so every declaration is still
 checked once, against the same preceding constants. Memory grows with N (each worker holds the
 environment). With `-k`, a failing declaration is still trusted by the other workers.
+The export is streamed, so it can be any size, and need not be on disk uncompressed (native only):
+`-` reads it from stdin (with `-j`, the parent reads stdin once and passes it to every worker), and
+a `.zst` file is decompressed through `zstd -dc`:
+
+```sh
+lean4export Mathlib | nael.exe -k -          # check while exporting, nothing stored
+nael.exe -k -j 8 mathlib.ndjson.zst          # about 6x smaller than the NDJSON
+```
 `moon run --target native cmd/nael -- -v tests/lean/basic.ndjson` works too. nael builds and
 passes its tests on the native, wasm-gc and JS backends (moon 0.1.20261119, moonc v0.10.22).
 The native build streams the export with `moonbitlang/core/async/fs`; the other backends read it
