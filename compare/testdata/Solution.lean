@@ -3,4 +3,4 @@ def double (n : Nat) : Nat := n + n
 
 theorem target1 : ∀ n, double n = n + n := fun _ => rfl
 
-theorem target2 (P : Prop) (_h : P) : P ∨ ¬P := Classical.em P
+theorem target2 (P : Prop) (h : Nonempty P) : P := Classical.choice h

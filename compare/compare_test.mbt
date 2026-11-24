@@ -31,7 +31,7 @@ test "valid solution" {
   assert_eq(errors, [])
   assert_eq(uses.map(u => (u.theorem, u.axioms)), [
     ("target1", []),
-    ("target2", ["propext", "Quot.sound", "Classical.choice"]),
+    ("target2", ["Classical.choice"]),
   ])
   // The solution also passes the kernel.
   let env = @kernel.Env::new()

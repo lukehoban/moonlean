@@ -7,4 +7,4 @@ theorem helper : ∀ n, double n = n + n := cheat
 
 theorem target1 : ∀ n, double n = n + n := helper
 
-theorem target2 (P : Prop) (_h : P) : P ∨ ¬P := Classical.em P
+theorem target2 (P : Prop) (h : Nonempty P) : P := Classical.choice h

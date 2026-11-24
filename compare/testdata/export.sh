@@ -8,12 +8,11 @@ LEAN4EXPORT=${LEAN4EXPORT:-lean4export}
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 
-# Export the same targets from every module, as comparator does: the theorems,
-# the allowed axioms and the kernel's primitives (see `nael-compare --export-targets`).
-targets="target1 target2 propext Classical.choice Quot.sound
-  Nat Nat.add Nat.sub Nat.mul Nat.pow Nat.gcd Nat.div Nat.mod Nat.beq Nat.ble Nat.land Nat.lor
-  Nat.xor Nat.shiftLeft Nat.shiftRight Nat.log2 String String.mk String.ofList Char Char.ofNat
-  List Bool Eq eagerReduce optParam autoParam semiOutParam outParam Quot Quot.mk Quot.lift Quot.ind"
+# Export the same targets from every module, as comparator does. For small
+# fixtures the theorems and allowed axioms are enough: the primitives the
+# solutions reach (Nat, Eq, Quot, ...) are then in every export. A real
+# comparison should use `nael-compare --export-targets`, which adds them all.
+targets="target1 target2 propext Classical.choice Quot.sound"
 
 for mod in Challenge Solution BadStatement BadDef Sorry CustomAxiom; do
   file=$(echo "$mod" | sed -E 's/([a-z])([A-Z])/\1_\2/g' | tr '[:upper:]' '[:lower:]').ndjson
