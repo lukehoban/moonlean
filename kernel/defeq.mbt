@@ -113,8 +113,14 @@ fn TypeChecker::lazy_delta_reduction(
     match (self.delta_info(t), self.delta_info(s)) {
       (None, None) => return self.is_def_eq_unfolded(t, s)
       (Some(dt), Some(ds)) if dt.rank() == ds.rank() => {
-        // Same height. If it is the same definition, try the arguments first.
-        if dt.name == ds.name && self.is_def_eq_same_head(t, s) {
+        // Same height. If it is the same regular definition, try the
+        // arguments first. Like Lean, not for abbreviations (e.g. structure
+        // projections): their arguments may differ while the results agree,
+        // and comparing them can force huge structural Nat computations
+        // under binders, where literal arithmetic does not apply.
+        if dt.name == ds.name &&
+          dt.kind is Defn(_, Regular(_)) &&
+          self.is_def_eq_same_head(t, s) {
           return true
         }
         t = self.unfold(t)
