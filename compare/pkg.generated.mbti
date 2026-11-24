@@ -1,0 +1,32 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "lukehoban/nael/compare"
+
+import {
+  "lukehoban/nael/kernel",
+  "moonbitlang/core/hashmap",
+}
+
+// Values
+pub fn audit_axioms(Index, Array[String], Array[String]) -> (Array[AxiomUse], Array[String])
+
+pub fn compare_statements(Index, Index, Array[String], Array[String]) -> Array[String]
+
+pub fn export_targets(Array[String], Array[String]) -> Array[String]
+
+// Errors
+
+// Types and methods
+pub(all) struct AxiomUse {
+  theorem : String
+  axioms : Array[String]
+}
+
+pub struct Index {
+  consts : @hashmap.HashMap[String, @kernel.ConstantInfo]
+}
+pub fn Index::get(Self, String) -> @kernel.ConstantInfo?
+pub fn Index::new(Array[@kernel.Decl]) -> Self
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,12 @@
+import {
+  "lukehoban/nael/kernel",
+  "moonbitlang/core/hashmap",
+  "moonbitlang/core/hashset",
+}
+
+import {
+  "lukehoban/nael/export",
+  "moonbitlang/x/fs",
+} for "test"
+
+warnings = "-implicit_impl_as_method"

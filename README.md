@@ -55,6 +55,44 @@ _build/native/release/build/cmd/nael/nael.exe /tmp/init.ndjson
 
 > `test06` is a `def`: Lean rejects it as a `theorem` since `(α : Sort u) → α → α` is not a `Prop`.
 
+### ⚖️ Comparator mode
+
+Checking an export shows that its declarations are well-typed. It does not show that they prove
+*the right statements*, or that they use only allowed axioms. `nael-compare` adds both checks,
+following [comparator](https://github.com/leanprover/comparator):
+
+```sh
+_build/native/release/build/cmd/nael-compare/nael-compare.exe --config comparator.json challenge.ndjson solution.ndjson
+_build/native/release/build/cmd/nael-compare/nael-compare.exe --theorems target1,target2 \
+  --axioms propext,Classical.choice,Quot.sound challenge.ndjson solution.ndjson
+```
+
+1. **Statements:** each theorem must be a theorem in both exports, with the same universe
+   parameters and type. Every constant those types reach must be identical in both exports. That
+   covers types, values, constructors and recursors, recursively; only the targets' own proofs are
+   exempt. Terms are compared by content: both exports share one hash-consed term table.
+   Primitives the kernel treats specially (`Nat.add`, `String.ofList`, `Quot`, …) must match too,
+   so a solution cannot redefine them.
+2. **Axioms:** the whole dependency closure of each theorem in the solution, proofs included, may
+   use only the allowed axioms. The default allow-list is `propext`, `Classical.choice` and
+   `Quot.sound`, so `sorryAx`, `Lean.ofReduceBool` and custom axioms are rejected, along with the
+   path that reaches them.
+3. **Kernel:** the solution is checked as by `nael` (`--no-check` skips this; `-k` keeps going).
+
+`--config` reads `theorem_names` and `permitted_axioms` from a comparator config, such as the RH
+proof's [`comparator.json`](https://github.com/Deicyde/riemann-hypothesis/blob/main/comparator.json).
+Export both modules with the same targets, which `--export-targets` prints (the theorems, the
+allowed axioms and the primitives):
+
+```sh
+lean4export Challenge -- $(nael-compare.exe --export-targets --config comparator.json) > challenge.ndjson
+```
+
+On the RH challenge export (sha256 `bd484ac9…b2b9`, 51,692 decls), comparing it against a 351 MB
+solution takes 14 s at 1.3 GB peak. A full run with the kernel check takes 44 s. The challenge
+itself is rejected, since it is proved with `sorryAx`. So are a copy with one statement changed
+and a copy proved from custom axioms. The small cases are tests in [`compare/testdata`](compare/testdata).
+
 ## 🧱 Layout
 
 | File | What it does |
@@ -72,6 +110,8 @@ _build/native/release/build/cmd/nael/nael.exe /tmp/init.ndjson
 | [`kernel/quot.mbt`](kernel/quot.mbt) | Quotients: `Quot`, `Quot.mk`, `Quot.lift`, `Quot.ind` with kernel-built types, and their reduction |
 | [`export/export.mbt`](export/export.mbt) | NDJSON parser |
 | [`cmd/nael`](cmd/nael/main.mbt) | Command-line checker |
+| [`compare/compare.mbt`](compare/compare.mbt) | Comparator mode: statement matching and axiom audit |
+| [`cmd/nael-compare`](cmd/nael-compare/main.mbt) | Command-line comparator |
 | [`cmd/bench`](cmd/bench/main.mbt) | Times reading, parsing and checking an export |
 
 Tests sit next to the code: [`export/export_test.mbt`](export/export_test.mbt) checks the exports
