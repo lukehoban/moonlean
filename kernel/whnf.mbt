@@ -23,10 +23,12 @@ fn TypeChecker::whnf_core(
       let f = self.whnf_core(f0)
       if f.node is Lam(..) {
         self.whnf_core(beta(f, args))
+      } else if f != f0 {
+        // The head may have reduced to an application (e.g. a projection to
+        // `Quot.lift f h`), so reduce the new application again, as Lean does.
+        self.whnf_core(mk_apps(f, args))
       } else if self.reduce_rec(f, args) is Some(v) {
         self.whnf_core(v)
-      } else if f != f0 {
-        mk_apps(f, args)
       } else {
         e
       }
