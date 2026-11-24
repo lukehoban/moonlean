@@ -507,6 +507,16 @@ test "string literals" {
   )
 }
 
+// Lazy delta reduction (tests/lean/abbrevargs.ndjson): comparing the
+// arguments of the projection `S.a` would unfold `Nat.sub` billions of times.
+
+///|
+test "abbrev arguments export" {
+  assert_true(
+    load_env(file="abbrevargs.ndjson").get("abbrevArgsTarget") is Some(_),
+  )
+}
+
 // Mutual and nested inductive types (tests/lean/mutual.ndjson, nested.ndjson)
 
 ///|
