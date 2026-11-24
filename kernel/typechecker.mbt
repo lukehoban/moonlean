@@ -295,7 +295,9 @@ fn TypeChecker::ensure_pi(
 }
 
 ///|
-/// Whether the type t is a proposition (t : Prop).
+/// Whether the type t is a proposition (t : Prop). The type of t must reduce
+/// to a sort: answering false for a stuck one would let infer_proj project
+/// data out of a proof (lean4#14807).
 fn TypeChecker::is_prop(self : TypeChecker, t : Expr) -> Bool raise KernelError {
-  self.whnf(self.infer_type(t)).node is Sort(l) && l.simplify() is Zero
+  self.ensure_sort(self.infer_type(t)).simplify() is Zero
 }

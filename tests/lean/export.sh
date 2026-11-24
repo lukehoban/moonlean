@@ -22,5 +22,7 @@ export_module Funext funext.ndjson funextTarget
 export_module StrDecide strdecide.ndjson strDecideTarget
 export_module Mutual mutual.ndjson even4 mutualSize ordDepth
 export_module Nested nested.ndjson treeSize roseRec exprRec syntaxRec UsesTwo
+export_module Probes probes.ndjson pcertDepth loopy eagerT bigPow bvAdd bvMul charToNat intDiv intDivNeg
+export_module Soundness reject/soundness.ndjson IsProp.boom DefEq.Gate NonTrans.a NonTrans.b NonTrans.c NonTrans.ac Proj.wrongProj Proj.rightProj Proj.H Proj.V Proj.Id1 Proj.K Proj.T Proj.L2 "Proj.L'" Proj.Ignore Proj.C Proj.W
 export_module RecStruct recstruct.ndjson recStructProj recStructDep
 export_module AbbrevArgs abbrevargs.ndjson abbrevArgsTarget

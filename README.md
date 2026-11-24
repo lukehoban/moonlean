@@ -42,6 +42,8 @@ Larger targets are checked together with all their `Init` dependencies:
 | [`StrDecide.lean`](tests/lean/StrDecide.lean): `"ab" ++ "c" = "abc" := by decide` | [`strdecide.ndjson`](tests/lean/strdecide.ndjson) (413 decls) | `String`/`Char`/`UInt32`/`BitVec`/`Fin`, `Decidable`, structure η, string literal expansion |
 | [`Mutual.lean`](tests/lean/Mutual.lean): `Even`/`Odd`, `Tm`/`Spine` with mutual structural recursion, a reflexive `Ord'` | [`mutual.ndjson`](tests/lean/mutual.ndjson) (48 decls) | mutual inductive types |
 | [`Nested.lean`](tests/lean/Nested.lean): `Tree` (`List Tree`) with `size … = 4 := by decide`, `Rose` (`Array (Rose α)`), `Expr'`/`Stmt` (`Option (Expr' × Stmt)`), `Lean.Syntax` | [`nested.ndjson`](tests/lean/nested.ndjson) (310 decls) | nested inductive types (`Tree.rec_1`, …) |
+| [`Probes.lean`](tests/lean/Probes.lean): features of the Riemann Hypothesis proof — the mutual reflexive `PCert`/`OCert` (its `PrincipalizationCertificate` shape), a `partial` def, `eagerReduce`, `decide +kernel` on `2 ^ 70000`, `BitVec`/`Char`/`Int` division | [`probes.ndjson`](tests/lean/probes.ndjson) (337 decls) | reflexive mutual types, big `Nat` literals |
+| [`Soundness.lean`](tests/lean/Soundness.lean): the cases behind Lean's kernel fixes lean4#14576, #14582, #14806 and #14807, some added with `debug.skipKernelTC` so nael must reject them | [`soundness.ndjson`](tests/lean/reject/soundness.ndjson) (133 decls) | see [`export/soundness_test.mbt`](export/soundness_test.mbt) |
 | [`AbbrevArgs.lean`](tests/lean/AbbrevArgs.lean): `(mk 1000000000).a = (mk 3600000000000).a := rfl`, where `mk k` has a field `fun m => m - k` | [`abbrevargs.ndjson`](tests/lean/abbrevargs.ndjson) (30 decls) | lazy delta reduction compares arguments only for regular definitions, not abbreviations such as projections (#11) |
 
 🏔️ **All of `Init`** (Lean 4.36.0): `lean4export Init` produces 58,547 declarations (347 MB NDJSON;
@@ -78,6 +80,12 @@ Tests sit next to the code: [`export/export_test.mbt`](export/export_test.mbt) c
 in [`tests/lean`](tests/lean) and the declarations nael must accept or reject (bad proofs, non-positive
 inductives, a tampered `Nat.rec` or `Quot.ind`, tampered mutual/nested recursors, invalid nested
 occurrences, wrong `Quot.lift` results and string equalities).
+[`export/soundness_test.mbt`](export/soundness_test.mbt) audits nael against Lean's kernel soundness
+fixes around v4.33.1: `is_prop` must require a sort (lean4#14807), `is_def_eq` must not depend on
+earlier queries (lean4#14806), and occurrences of the types being declared must be uniform and
+well typed, also in the parameters of nested occurrences (lean4#14576, lean4#14582).
+Exports in [`tests/lean/reject`](tests/lean/reject) contain declarations nael must reject, so CI
+does not require them to check cleanly; the test asserts the exact set of rejections.
 The `*_wbtest.mbt` files test kernel internals.
 
 ## ⚡ Design notes
