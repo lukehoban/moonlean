@@ -809,3 +809,61 @@ test "rejects nested through oddly named constructor" {
     )
   }
 }
+
+// Projections out of recursive structures (tests/lean/recstruct.ndjson)
+
+///|
+test "recursive structure projections" {
+  let env = load_env(file="recstruct.ndjson")
+  for n in ["RT.xs", "DT.n", "recStructProj", "recStructDep"] {
+    assert_true(env.get(n) is Some(_), msg="\{n} missing")
+  }
+  let rt = @kernel.cnst("RT", [])
+  let eq_rt = (a, b) => apps(@kernel.cnst("Eq", [one]), [rt, a, b])
+  let zero_eq = eq_nat(lit(0), lit(0))
+  let cases : Array[(@kernel.Decl, String)] = [
+    // Nat has two constructors.
+    (
+      thm(
+        "nat_proj",
+        pi("n", nat_, eq_nat(bv(0), bv(0))),
+        lam("n", nat_, refl_nat(@kernel.proj("Nat", 0, bv(0)))),
+      ),
+      "projection of non-structure type Nat",
+    ),
+    // Eq is an indexed family.
+    (
+      thm(
+        "eq_proj",
+        pi("h", zero_eq, zero_eq),
+        lam("h", zero_eq, @kernel.proj("Eq", 0, bv(0))),
+      ),
+      "projection of non-structure type Eq",
+    ),
+    // Structure eta does not apply to recursive structures:
+    // (x : RT) → x = RT.mk x.1 x.2 is not true by rfl.
+    (
+      thm(
+        "rt_eta",
+        pi(
+          "x",
+          rt,
+          eq_rt(
+            bv(0),
+            apps(@kernel.cnst("RT.mk", []), [
+              @kernel.proj("RT", 0, bv(0)),
+              @kernel.proj("RT", 1, bv(0)),
+            ]),
+          ),
+        ),
+        lam("x", rt, apps(@kernel.cnst("Eq.refl", [one]), [rt, bv(0)])),
+      ),
+      "expected to have type",
+    ),
+  ]
+  for c in cases {
+    let (d, want) = c
+    let err = add_error(env, d)
+    assert_true(err.contains(want), msg="\{d.name()}: got \{err}")
+  }
+}
