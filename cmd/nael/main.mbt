@@ -2,6 +2,12 @@
 /// Command nael type checks a Lean 4 export file (lean4export NDJSON format).
 ///
 ///   nael [-v] [-k] [-j N] file.ndjson
+///   nael [-v] [-k] [-j N] file.ndjson.zst
+///   lean4export Mod | nael [-v] [-k] [-j N] -
+///
+/// The export is streamed, so it can be any size. With `-`, it is read from
+/// stdin; a `.zst` file is decompressed with `zstd -dc` (native only, like
+/// stdin), so neither needs the uncompressed export on disk.
 ///
 /// With -k, declarations that fail to check are reported and skipped, and
 /// checking continues (declarations depending on them then fail too).
@@ -14,6 +20,8 @@
 /// worker holds its own environment, so peak memory grows with N. If a
 /// declaration fails, the other workers still trust it, so with -k only
 /// dependents in the failing worker's own shard are reported as failing.
+/// With stdin, the parent reads it once and passes it on to every worker; a
+/// `.zst` file is decompressed by each worker.
 priv struct Options {
   verbose : Bool
   keep_going : Bool
@@ -24,7 +32,7 @@ priv struct Options {
 
 ///|
 fn usage() -> Options {
-  eprintln("usage: nael [-v] [-k] [-j N] file.ndjson")
+  eprintln("usage: nael [-v] [-k] [-j N] (file.ndjson | file.ndjson.zst | -)")
   @env.exit(2)
 }
 
@@ -71,7 +79,7 @@ fn parse_options() -> Options {
         shard = Some((k, n))
         continue rest
       }
-      [p, .. rest] if path is None && !p.has_prefix("-") => {
+      [p, .. rest] if path is None && (p == "-" || !p.has_prefix("-")) => {
         path = Some(p)
         continue rest
       }
