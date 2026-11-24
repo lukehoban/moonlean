@@ -22,4 +22,5 @@ export_module Funext funext.ndjson funextTarget
 export_module StrDecide strdecide.ndjson strDecideTarget
 export_module Mutual mutual.ndjson even4 mutualSize ordDepth
 export_module Nested nested.ndjson treeSize roseRec exprRec syntaxRec UsesTwo
+export_module RecStruct recstruct.ndjson recStructProj recStructDep
 export_module AbbrevArgs abbrevargs.ndjson abbrevArgsTarget

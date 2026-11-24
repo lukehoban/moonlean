@@ -242,7 +242,7 @@ fn TypeChecker::infer_proj(
   guard head.node is Const(hn, hls) && hn == sname else {
     fail("projection of non-structure value: \{e}")
   }
-  guard self.env.structure_like(hn) is Some(ctor) &&
+  guard self.env.single_ctor_no_indices(hn) is Some(ctor) &&
     ctor.kind is Ctor(cv) &&
     args.length() == cv.num_params else {
     fail("projection of non-structure type \{hn}")
