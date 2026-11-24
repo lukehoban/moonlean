@@ -877,3 +877,13 @@ test "recursive structure projections" {
     assert_true(err.contains(want), msg="\{d.name()}: got \{err}")
   }
 }
+
+// Quot.lift reached through a projection (tests/lean/quotproj.ndjson)
+
+///|
+/// `h0.f` reduces to the partial application `Quot.lift f h`; whnf_core must
+/// keep reducing once it is applied to `Quot.mk r a`.
+test "projection to partial Quot.lift" {
+  let env = load_env(file="quotproj.ndjson")
+  assert_true(env.get("quotProj") is Some(_))
+}
