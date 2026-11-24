@@ -26,3 +26,4 @@ export_module Probes probes.ndjson pcertDepth loopy eagerT bigPow bvAdd bvMul ch
 export_module Soundness reject/soundness.ndjson IsProp.boom DefEq.Gate NonTrans.a NonTrans.b NonTrans.c NonTrans.ac Proj.wrongProj Proj.rightProj Proj.H Proj.V Proj.Id1 Proj.K Proj.T Proj.L2 "Proj.L'" Proj.Ignore Proj.C Proj.W
 export_module RecStruct recstruct.ndjson recStructProj recStructDep
 export_module AbbrevArgs abbrevargs.ndjson abbrevArgsTarget
+export_module QuotProj quotproj.ndjson quotProj
