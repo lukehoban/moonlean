@@ -297,6 +297,7 @@ fn Env::check_value(
   let tc = TypeChecker::new(self, lps)
   let vt = tc.infer(value)
   if !tc.is_def_eq(vt, ty) {
+    let (vt, ty) = show_mismatch(vt, ty)
     fail("value has type\n  \{vt}\nbut is expected to have type\n  \{ty}")
   }
 }

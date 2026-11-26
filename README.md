@@ -19,6 +19,17 @@ _build/native/release/build/cmd/nael/nael.exe -v tests/lean/basic.ndjson
 ```
 
 `-v` prints each declaration as it is checked; `-k` reports failing declarations and keeps going.
+With `-k`, a declaration that fails only because it uses a constant of an earlier failed
+declaration is a *cascade*: only the root causes are reported as errors (cascades are listed with
+`-v`), and the run ends with the root causes and how many cascades each caused:
+
+```
+root cause: Nat (244 cascades)
+checked 168 declarations, 245 failed (1 root cause, 244 cascades)
+```
+
+Terms in error messages are cut off with `…` after 2,000 characters; in a type mismatch, both
+sides are shown from shortly before where they first differ.
 `-j N` (native only) splits checking across N worker processes: each parses the whole export,
 fully checks every Nth declaration and adds the others unchecked, so every declaration is still
 checked once, against the same preceding constants. Memory grows with N (each worker holds the

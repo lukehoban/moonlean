@@ -21,6 +21,5 @@ fn main {
     }
   }
   c.feed(text, text.length())
-  let (total, failed) = c.finish()
-  finish_here(opts, total, failed)
+  finish_here(opts, c.finish())
 }
