@@ -65,6 +65,54 @@ test "lines outside the fast path's JSON subset" {
 }
 
 ///|
+/// Parses data fed to a Parser in chunks of the given size.
+fn parse_chunked(data : Bytes, size : Int32) -> Array[@kernel.Decl] raise {
+  let p = @export.Parser::new()
+  let decls = []
+  let buf = FixedArray::make(size, b'\x00')
+  let chunk = buf.unsafe_reinterpret_as_bytes()
+  for start = 0; start < data.length(); start = start + size {
+    // Reuse one buffer, as the native command does.
+    let len = (data.length() - start).min(size)
+    for i in 0..<len {
+      buf[i] = data[start + i]
+    }
+    p.feed(chunk, len~, d => decls.push(d))
+  }
+  p.finish(d => decls.push(d))
+  decls
+}
+
+///|
+test "parse in chunks" {
+  let data = @fs.read_file_to_bytes("tests/lean/mutual.ndjson")
+  let whole = @export.parse_bytes(data)
+  let names = whole.map(d => d.name())
+  // No trailing newline: the last line is completed by finish.
+  let trimmed = data[:data.length() - 1].to_owned()
+  for size in [1, 2, 3, 7, 64, 1000, 4096, data.length()] {
+    let env = @kernel.Env::new()
+    let decls = parse_chunked(trimmed, size)
+    assert_eq(decls.map(d => d.name()), names)
+    for d in decls {
+      env.add(d)
+    }
+  }
+  let msg = try {
+    parse_chunked(
+      b"{\"in\":1,\"str\":{\"pre\":0,\"str\":\"x\"}}\n\n{\"ie\":0,\"bvar\":0}\n{\"ie\":1,\"app\":{\"fn\":0,\"arg\":7}}",
+      5,
+    )
+    |> ignore
+    ""
+  } catch {
+    @export.ExportError(msg) => msg
+    e => "\{e}"
+  }
+  assert_true(msg.contains("line 4: unknown expression index 7"), msg~)
+}
+
+///|
 test "basic export" {
   let env = load_env()
   for i in 1..<=10 {
@@ -507,6 +555,16 @@ test "string literals" {
   )
 }
 
+// Lazy delta reduction (tests/lean/abbrevargs.ndjson): comparing the
+// arguments of the projection `S.a` would unfold `Nat.sub` billions of times.
+
+///|
+test "abbrev arguments export" {
+  assert_true(
+    load_env(file="abbrevargs.ndjson").get("abbrevArgsTarget") is Some(_),
+  )
+}
+
 // Mutual and nested inductive types (tests/lean/mutual.ndjson, nested.ndjson)
 
 ///|
@@ -808,4 +866,72 @@ test "rejects nested through oddly named constructor" {
       msg="Two.a renamed to \{name}: got \{msg}",
     )
   }
+}
+
+// Projections out of recursive structures (tests/lean/recstruct.ndjson)
+
+///|
+test "recursive structure projections" {
+  let env = load_env(file="recstruct.ndjson")
+  for n in ["RT.xs", "DT.n", "recStructProj", "recStructDep"] {
+    assert_true(env.get(n) is Some(_), msg="\{n} missing")
+  }
+  let rt = @kernel.cnst("RT", [])
+  let eq_rt = (a, b) => apps(@kernel.cnst("Eq", [one]), [rt, a, b])
+  let zero_eq = eq_nat(lit(0), lit(0))
+  let cases : Array[(@kernel.Decl, String)] = [
+    // Nat has two constructors.
+    (
+      thm(
+        "nat_proj",
+        pi("n", nat_, eq_nat(bv(0), bv(0))),
+        lam("n", nat_, refl_nat(@kernel.proj("Nat", 0, bv(0)))),
+      ),
+      "projection of non-structure type Nat",
+    ),
+    // Eq is an indexed family.
+    (
+      thm(
+        "eq_proj",
+        pi("h", zero_eq, zero_eq),
+        lam("h", zero_eq, @kernel.proj("Eq", 0, bv(0))),
+      ),
+      "projection of non-structure type Eq",
+    ),
+    // Structure eta does not apply to recursive structures:
+    // (x : RT) → x = RT.mk x.1 x.2 is not true by rfl.
+    (
+      thm(
+        "rt_eta",
+        pi(
+          "x",
+          rt,
+          eq_rt(
+            bv(0),
+            apps(@kernel.cnst("RT.mk", []), [
+              @kernel.proj("RT", 0, bv(0)),
+              @kernel.proj("RT", 1, bv(0)),
+            ]),
+          ),
+        ),
+        lam("x", rt, apps(@kernel.cnst("Eq.refl", [one]), [rt, bv(0)])),
+      ),
+      "expected to have type",
+    ),
+  ]
+  for c in cases {
+    let (d, want) = c
+    let err = add_error(env, d)
+    assert_true(err.contains(want), msg="\{d.name()}: got \{err}")
+  }
+}
+
+// Quot.lift reached through a projection (tests/lean/quotproj.ndjson)
+
+///|
+/// `h0.f` reduces to the partial application `Quot.lift f h`; whnf_core must
+/// keep reducing once it is applied to `Quot.mk r a`.
+test "projection to partial Quot.lift" {
+  let env = load_env(file="quotproj.ndjson")
+  assert_true(env.get("quotProj") is Some(_))
 }

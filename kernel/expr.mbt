@@ -732,69 +732,154 @@ fn Expr::any(self : Expr, pred : (Expr) -> Bool) -> Bool {
 }
 
 ///|
+/// The longest an expression is printed in an error message (in UTF-16 code
+/// units, before the trailing `…`), so that huge terms do not swamp the output.
+let max_expr_chars = 2000
+
+///|
+/// How deeply nested subterms are printed (deeper ones are shown as `…`), so
+/// that printing does not exhaust the stack.
+let max_print_depth = 1000
+
+///|
+/// How many characters before their first difference two mismatched
+/// expressions are shown from (see `show_mismatch`).
+let mismatch_context = 200
+
+///|
 /// Prints an expression for error messages. Bound variables are shown by the
-/// name of their binder.
+/// name of their binder. At most `max_expr_chars` are printed.
 pub impl Show for Expr with fn output(self, out) {
+  out.write_string(self.render(max_expr_chars))
+}
+
+///|
+/// Prints an expression, cut off with `…` after limit characters (and
+/// `max_print_depth` levels of nesting). Printing stops there, so even a huge term (or one whose shared subterms unfold to
+/// an exponential size) is printed quickly.
+fn Expr::render(self : Expr, limit : Int32) -> String {
   let names : Array[String] = [] // binders in scope, innermost last
-  let mut budget = 400
-  fn pr(e : Expr) -> Unit {
-    budget -= 1
-    if budget < 0 {
-      out.write_string("…")
-      return
-    }
-    match e.node {
-      BVar(i) if i < names.length() =>
-        out.write_string(names[names.length() - 1 - i])
-      BVar(i) => out.write_string("#\{i}")
-      FVar(n, _, _) => out.write_string(n)
-      Sort(l) => out.write_string("Sort \{l}")
-      Const(n, []) => out.write_string(n)
-      Const(n, ls) => {
-        out.write_string(n)
-        out.write_string(".{")
-        out.write_string(ls.map(l => Show::to_string(l)).join(", "))
-        out.write_string("}")
-      }
-      App(_, _) => {
-        let (f, args) = e.app_args()
-        out.write_string("(")
-        pr(f)
-        for a in args {
-          out.write_string(" ")
-          pr(a)
-        }
-        out.write_string(")")
-      }
-      Lam(name=n, ty=t, body=b, ..) | Pi(name=n, ty=t, body=b, ..) => {
-        let is_pi = e.node is Pi(..)
-        out.write_string(if is_pi { "((\{n} : " } else { "(fun (\{n} : " })
-        pr(t)
-        out.write_string(if is_pi { ") → " } else { ") => " })
-        names.push(n)
-        pr(b)
-        names.pop() |> ignore
-        out.write_string(")")
-      }
-      Let(n, t, v, b) => {
-        out.write_string("(let \{n} : ")
-        pr(t)
-        out.write_string(" := ")
-        pr(v)
-        out.write_string("; ")
-        names.push(n)
-        pr(b)
-        names.pop() |> ignore
-        out.write_string(")")
-      }
-      NatLit(v) => out.write_string(v.to_string())
-      StrLit(s) => out.write_string(s.escape())
-      Proj(_, i, s) => {
-        pr(s)
-        out.write_string(".\{i + 1}")
-      }
+  let buf = StringBuilder()
+  let mut len = 0
+  let mut depth = 0
+  fn write(s : String) -> Unit {
+    if len <= limit {
+      buf.write_string(s)
+      len += s.length()
     }
   }
 
+  fn pr(e : Expr) -> Unit {
+    if len > limit {
+      return
+    }
+    if depth >= max_print_depth {
+      write("…")
+      return
+    }
+    depth += 1
+    match e.node {
+      BVar(i) if i < names.length() => write(names[names.length() - 1 - i])
+      BVar(i) => write("#\{i}")
+      FVar(n, _, _) => write(n)
+      Sort(l) => write("Sort \{l}")
+      Const(n, []) => write(n)
+      Const(n, ls) => {
+        write(n)
+        write(".{")
+        write(ls.map(l => Show::to_string(l)).join(", "))
+        write("}")
+      }
+      App(_, _) => {
+        let (f, args) = e.app_args()
+        write("(")
+        pr(f)
+        for a in args {
+          write(" ")
+          pr(a)
+        }
+        write(")")
+      }
+      Lam(name=n, ty=t, body=b, ..) | Pi(name=n, ty=t, body=b, ..) => {
+        let is_pi = e.node is Pi(..)
+        write(if is_pi { "((\{n} : " } else { "(fun (\{n} : " })
+        pr(t)
+        write(if is_pi { ") → " } else { ") => " })
+        names.push(n)
+        pr(b)
+        names.pop() |> ignore
+        write(")")
+      }
+      Let(n, t, v, b) => {
+        write("(let \{n} : ")
+        pr(t)
+        write(" := ")
+        pr(v)
+        write("; ")
+        names.push(n)
+        pr(b)
+        names.pop() |> ignore
+        write(")")
+      }
+      NatLit(v) => write(v.to_string())
+      StrLit(s) => write(s.escape())
+      Proj(_, i, s) => {
+        pr(s)
+        write(".\{i + 1}")
+      }
+    }
+    depth -= 1
+  }
+
   pr(self)
+  truncate(buf.to_string(), limit)
+}
+
+///|
+/// s cut off with `…` after limit characters, if it is longer.
+fn truncate(s : String, limit : Int32) -> String {
+  if s.length() <= limit {
+    return s
+  }
+  "\{s.clamped_view(end=char_boundary(s, limit))}…"
+}
+
+///|
+/// i, or i - 1 if i is in the middle of a surrogate pair of s.
+fn char_boundary(s : String, i : Int32) -> Int32 {
+  if i > 0 && i < s.length() && s.code_unit_at(i).is_trailing_surrogate() {
+    i - 1
+  } else {
+    i
+  }
+}
+
+///|
+/// Prints two expressions that were expected to be equal. If their printed
+/// forms agree on a long prefix, both are shown from shortly before the first
+/// difference, so that it is visible even when the terms are cut off.
+fn show_mismatch(a : Expr, b : Expr) -> (String, String) {
+  // Compare well beyond what is shown, then show a window of each.
+  let limit = 32 * max_expr_chars
+  let sa = a.render(limit)
+  let sb = b.render(limit)
+  let mut i = 0
+  while i < sa.length() &&
+        i < sb.length() &&
+        sa.code_unit_at(i) == sb.code_unit_at(i) {
+    i += 1
+  }
+  let start = if i > mismatch_context && (i < sa.length() || i < sb.length()) {
+    char_boundary(sa, i - mismatch_context)
+  } else {
+    0
+  }
+  let window = (s : String) => {
+    if start == 0 {
+      truncate(s, max_expr_chars)
+    } else {
+      "…" + truncate(s.clamped_view(start~).to_owned(), max_expr_chars)
+    }
+  }
+  (window(sa), window(sb))
 }

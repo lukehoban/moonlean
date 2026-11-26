@@ -3,6 +3,10 @@ import {
   "lukehoban/nael/export",
   "moonbitlang/core/env",
   "moonbitlang/core/string",
+}
+
+#cfg(not(target="native"))
+import {
   "moonbitlang/x/fs",
 }
 
@@ -10,6 +14,9 @@ import {
 import {
   "moonbitlang/core/async",
   "moonbitlang/core/async/process",
+  "moonbitlang/core/async/fs" @afs,
+  "moonbitlang/core/async/io",
+  "moonbitlang/core/async/stdio",
 }
 
 pkgtype(kind: "executable")
@@ -18,6 +25,7 @@ options(
   "allow-experimental-packages": true,
   targets: {
     "main_native.mbt": [ "native" ],
+    "main_native_wbtest.mbt": [ "native" ],
     "main_other.mbt": [ "not", "native" ],
   },
 )

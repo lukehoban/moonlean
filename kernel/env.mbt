@@ -297,19 +297,31 @@ fn Env::check_value(
   let tc = TypeChecker::new(self, lps)
   let vt = tc.infer(value)
   if !tc.is_def_eq(vt, ty) {
+    let (vt, ty) = show_mismatch(vt, ty)
     fail("value has type\n  \{vt}\nbut is expected to have type\n  \{ty}")
   }
 }
 
 ///|
-/// The constructor of n, if n is a non-recursive inductive with one
-/// constructor and no indices.
-fn Env::structure_like(self : Env, n : String) -> ConstantInfo? {
+/// The constructor of n, if n is an inductive with one constructor and no
+/// indices. It may be recursive: this is what projections require (Lean's
+/// `infer_proj`).
+fn Env::single_ctor_no_indices(self : Env, n : String) -> ConstantInfo? {
   guard self.get(n) is Some({ kind: Induct(i), .. }) &&
     i.ctors is [c] &&
-    i.num_indices == 0 &&
-    !i.is_rec else {
+    i.num_indices == 0 else {
     return None
   }
   self.get(c)
+}
+
+///|
+/// The constructor of n, if n is a non-recursive inductive with one
+/// constructor and no indices (Lean's `is_structure_like`), as required for
+/// structure eta.
+fn Env::structure_like(self : Env, n : String) -> ConstantInfo? {
+  guard self.get(n) is Some({ kind: Induct(i), .. }) && !i.is_rec else {
+    return None
+  }
+  self.single_ctor_no_indices(n)
 }

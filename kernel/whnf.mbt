@@ -26,7 +26,7 @@ fn TypeChecker::whnf_core(
       } else if self.reduce_rec(f, args) is Some(v) {
         self.whnf_core(v)
       } else if f != f0 {
-        mk_apps(f, args)
+        self.whnf_core(mk_apps(f, args))
       } else {
         e
       }

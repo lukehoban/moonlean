@@ -2,9 +2,18 @@
 /// Command nael type checks a Lean 4 export file (lean4export NDJSON format).
 ///
 ///   nael [-v] [-k] [-j N] file.ndjson
+///   nael [-v] [-k] [-j N] file.ndjson.zst
+///   lean4export Mod | nael [-v] [-k] [-j N] -
+///
+/// The export is streamed, so it can be any size. With `-`, it is read from
+/// stdin; a `.zst` file is decompressed with `zstd -dc` (native only, like
+/// stdin), so neither needs the uncompressed export on disk.
 ///
 /// With -k, declarations that fail to check are reported and skipped, and
-/// checking continues (declarations depending on them then fail too).
+/// checking continues. Declarations that then fail only because they use a
+/// constant of a failed declaration are cascades: they are counted, and
+/// listed with -v, but only the root causes are reported as errors and
+/// listed at the end (see Summary).
 ///
 /// With -j N (native only), checking is split across N worker processes,
 /// each started as `nael --shard K/N`: every worker parses the export and adds
@@ -14,6 +23,8 @@
 /// worker holds its own environment, so peak memory grows with N. If a
 /// declaration fails, the other workers still trust it, so with -k only
 /// dependents in the failing worker's own shard are reported as failing.
+/// With stdin, the parent reads it once and passes it on to every worker; a
+/// `.zst` file is decompressed by each worker.
 priv struct Options {
   verbose : Bool
   keep_going : Bool
@@ -24,7 +35,7 @@ priv struct Options {
 
 ///|
 fn usage() -> Options {
-  eprintln("usage: nael [-v] [-k] [-j N] file.ndjson")
+  eprintln("usage: nael [-v] [-k] [-j N] (file.ndjson | file.ndjson.zst | -)")
   @env.exit(2)
 }
 
@@ -71,7 +82,7 @@ fn parse_options() -> Options {
         shard = Some((k, n))
         continue rest
       }
-      [p, .. rest] if path is None && !p.has_prefix("-") => {
+      [p, .. rest] if path is None && (p == "-" || !p.has_prefix("-")) => {
         path = Some(p)
         continue rest
       }
@@ -83,71 +94,112 @@ fn parse_options() -> Options {
 }
 
 ///|
-/// Checks the export (or one shard of it) and returns the number of
-/// declarations and how many failed.
-fn check(opts : Options) -> (Int32, Int32) {
-  let text = @fs.read_file_to_bytes(opts.path) catch {
-    _ => {
-      eprintln("cannot read \{opts.path}")
-      @env.exit(1)
-    }
-  }
-  let decls = @export.parse_bytes(text) catch {
-    ExportError(msg) => {
-      eprintln("parse error: \{msg}")
-      @env.exit(1)
-    }
-  }
-  let env = @kernel.Env::new()
-  let mut failed = 0
-  for i, d in decls {
-    let owned = match opts.shard {
-      Some((k, n)) => i % n == k
-      None => true
-    }
-    try {
-      if owned {
-        env.add(d)
-      } else {
-        env.add_trusted(d)
-      }
-    } catch {
-      KernelError(msg) => {
-        // A declaration is reported by the worker that checks it.
-        if owned {
-          eprintln("error: \{msg}")
-          failed += 1
-        }
-        if !opts.keep_going {
-          @env.exit(1)
-        }
-        continue
-      }
-    }
-    if opts.verbose && owned {
-      println("✓ \{d.name()}")
-    }
-  }
-  (decls.length(), failed)
+/// Checks declarations as the parser produces them, so that the export is
+/// streamed: neither the input nor the declarations are kept.
+priv struct Checker {
+  opts : Options
+  parser : @export.Parser
+  env : @kernel.Env
+  summary : Summary
 }
 
 ///|
-fn report(total : Int32, failed : Int32) -> Unit {
-  if failed > 0 {
-    println("checked \{total - failed} declarations, \{failed} failed")
+fn Checker::new(opts : Options) -> Checker {
+  {
+    opts,
+    parser: @export.Parser::new(),
+    env: @kernel.Env::new(),
+    summary: Summary::new(),
+  }
+}
+
+///|
+fn Checker::add(self : Checker, d : @kernel.Decl) -> Unit {
+  let opts = self.opts
+  let s = self.summary
+  let i = s.total
+  let owned = match opts.shard {
+    Some((k, n)) => i % n == k
+    None => true
+  }
+  s.total += 1
+  try {
+    if owned {
+      self.env.add(d)
+    } else {
+      self.env.add_trusted(d)
+    }
+  } catch {
+    KernelError(msg) => {
+      // A declaration is reported by the worker that checks it.
+      match s.fail(i, d, msg, reported=owned) {
+        _ if !owned => ()
+        None => eprintln("error: \{msg}")
+        Some(root) =>
+          if opts.verbose {
+            eprintln("cascade: \{msg} (root cause: \{root})")
+          }
+      }
+      if !opts.keep_going {
+        @env.exit(1)
+      }
+      return
+    }
+  }
+  if opts.verbose && owned {
+    println("✓ \{d.name()}")
+  }
+}
+
+///|
+fn parse_error(msg : String) -> Unit {
+  eprintln("parse error: \{msg}")
+  @env.exit(1)
+}
+
+///|
+/// Parses and checks the next data[:len] bytes of the export.
+fn Checker::feed(self : Checker, data : Bytes, len : Int32) -> Unit {
+  self.parser.feed(data, len~, d => self.add(d)) catch {
+    ExportError(msg) => parse_error(msg)
+  }
+}
+
+///|
+/// Finishes the export and returns the outcome.
+fn Checker::finish(self : Checker) -> Summary {
+  self.parser.finish(d => self.add(d)) catch {
+    ExportError(msg) => parse_error(msg)
+  }
+  self.summary
+}
+
+///|
+fn cannot_read(path : String) -> Unit {
+  eprintln("cannot read \{path}")
+  @env.exit(1)
+}
+
+///|
+fn report(s : Summary) -> Unit {
+  for line in s.lines() {
+    println(line)
+  }
+  if s.failed > 0 {
     @env.exit(1)
   }
-  println("checked \{total} declarations")
 }
 
 ///|
-/// Runs the checks in this process: the whole export, or one shard of it.
-fn run_here(opts : Options) -> Unit {
-  let (total, failed) = check(opts)
+/// Reports the result of the checks in this process: the whole export, or
+/// one shard of it.
+fn finish_here(opts : Options, s : Summary) -> Unit {
   if opts.shard is Some(_) {
     // Read by the parent process (see run_jobs).
-    println("shard: \{total} \{failed}")
-    @env.exit(if failed > 0 { 1 } else { 0 })
+    for line in s.shard_lines() {
+      println(line)
+    }
+    @env.exit(if s.failed > 0 { 1 } else { 0 })
   }
-  report(total, failed)
+  report(s)
 }

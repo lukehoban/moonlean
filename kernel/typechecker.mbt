@@ -76,6 +76,7 @@ fn TypeChecker::infer_core(
         self.ensure_sort(self.infer(ty)) |> ignore
         let vt = self.infer(v)
         if !self.is_def_eq(vt, ty) {
+          let (vt, ty) = show_mismatch(vt, ty)
           fail("let value has type \{vt} but is expected to have type \{ty}")
         }
       }
@@ -242,7 +243,7 @@ fn TypeChecker::infer_proj(
   guard head.node is Const(hn, hls) && hn == sname else {
     fail("projection of non-structure value: \{e}")
   }
-  guard self.env.structure_like(hn) is Some(ctor) &&
+  guard self.env.single_ctor_no_indices(hn) is Some(ctor) &&
     ctor.kind is Ctor(cv) &&
     args.length() == cv.num_params else {
     fail("projection of non-structure type \{hn}")
@@ -295,7 +296,9 @@ fn TypeChecker::ensure_pi(
 }
 
 ///|
-/// Whether the type t is a proposition (t : Prop).
+/// Whether the type t is a proposition (t : Prop). The type of t must reduce
+/// to a sort: answering false for a stuck one would let infer_proj project
+/// data out of a proof (lean4#14807).
 fn TypeChecker::is_prop(self : TypeChecker, t : Expr) -> Bool raise KernelError {
-  self.whnf(self.infer_type(t)).node is Sort(l) && l.simplify() is Zero
+  self.ensure_sort(self.infer_type(t)).simplify() is Zero
 }

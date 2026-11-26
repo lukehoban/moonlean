@@ -19,14 +19,34 @@ _build/native/release/build/cmd/nael/nael.exe -v tests/lean/basic.ndjson
 ```
 
 `-v` prints each declaration as it is checked; `-k` reports failing declarations and keeps going.
+With `-k`, a declaration that fails only because it uses a constant of an earlier failed
+declaration is a *cascade*: only the root causes are reported as errors (cascades are listed with
+`-v`), and the run ends with the root causes and how many cascades each caused:
+
+```
+root cause: Nat (244 cascades)
+checked 168 declarations, 245 failed (1 root cause, 244 cascades)
+```
+
+Terms in error messages are cut off with `…` after 2,000 characters; in a type mismatch, both
+sides are shown from shortly before where they first differ.
 `-j N` (native only) splits checking across N worker processes: each parses the whole export,
 fully checks every Nth declaration and adds the others unchecked, so every declaration is still
 checked once, against the same preceding constants. Memory grows with N (each worker holds the
 environment). With `-k`, a failing declaration is still trusted by the other workers.
+The export is streamed, so it can be any size, and need not be on disk uncompressed (native only):
+`-` reads it from stdin (with `-j`, the parent reads stdin once and passes it to every worker), and
+a `.zst` file is decompressed through `zstd -dc`:
+
+```sh
+lean4export Mathlib | nael.exe -k -          # check while exporting, nothing stored
+nael.exe -k -j 8 mathlib.ndjson.zst          # about 6x smaller than the NDJSON
+```
 `moon run --target native cmd/nael -- -v tests/lean/basic.ndjson` works too. nael builds and
 passes its tests on the native, wasm-gc and JS backends (moon 0.1.20261119, moonc v0.10.22).
-File IO uses [`moonbitlang/x/fs`](https://mooncakes.io/docs/moonbitlang/x/fs), so the same
-code runs on every backend.
+The native build streams the export with `moonbitlang/core/async/fs`; the other backends read it
+whole with [`moonbitlang/x/fs`](https://mooncakes.io/docs/moonbitlang/x/fs) and feed it to the
+same streaming parser.
 
 [`tests/lean/Basic.lean`](tests/lean/Basic.lean) contains the first milestone — lambdas and Pi,
 de Bruijn indices, universe polymorphism, `let`/zeta, `Eq.refl`, `▸` (via `Eq.rec`)
@@ -42,6 +62,9 @@ Larger targets are checked together with all their `Init` dependencies:
 | [`StrDecide.lean`](tests/lean/StrDecide.lean): `"ab" ++ "c" = "abc" := by decide` | [`strdecide.ndjson`](tests/lean/strdecide.ndjson) (413 decls) | `String`/`Char`/`UInt32`/`BitVec`/`Fin`, `Decidable`, structure η, string literal expansion |
 | [`Mutual.lean`](tests/lean/Mutual.lean): `Even`/`Odd`, `Tm`/`Spine` with mutual structural recursion, a reflexive `Ord'` | [`mutual.ndjson`](tests/lean/mutual.ndjson) (48 decls) | mutual inductive types |
 | [`Nested.lean`](tests/lean/Nested.lean): `Tree` (`List Tree`) with `size … = 4 := by decide`, `Rose` (`Array (Rose α)`), `Expr'`/`Stmt` (`Option (Expr' × Stmt)`), `Lean.Syntax` | [`nested.ndjson`](tests/lean/nested.ndjson) (310 decls) | nested inductive types (`Tree.rec_1`, …) |
+| [`Probes.lean`](tests/lean/Probes.lean): features of the Riemann Hypothesis proof — the mutual reflexive `PCert`/`OCert` (its `PrincipalizationCertificate` shape), a `partial` def, `eagerReduce`, `decide +kernel` on `2 ^ 70000`, `BitVec`/`Char`/`Int` division | [`probes.ndjson`](tests/lean/probes.ndjson) (337 decls) | reflexive mutual types, big `Nat` literals |
+| [`Soundness.lean`](tests/lean/Soundness.lean): the cases behind Lean's kernel fixes lean4#14576, #14582, #14806 and #14807, some added with `debug.skipKernelTC` so nael must reject them | [`soundness.ndjson`](tests/lean/reject/soundness.ndjson) (133 decls) | see [`export/soundness_test.mbt`](export/soundness_test.mbt) |
+| [`AbbrevArgs.lean`](tests/lean/AbbrevArgs.lean): `(mk 1000000000).a = (mk 3600000000000).a := rfl`, where `mk k` has a field `fun m => m - k` | [`abbrevargs.ndjson`](tests/lean/abbrevargs.ndjson) (30 decls) | lazy delta reduction compares arguments only for regular definitions, not abbreviations such as projections (#11) |
 
 🏔️ **All of `Init`** (Lean 4.36.0): `lean4export Init` produces 58,547 declarations (347 MB NDJSON;
 not checked in), and nael checks all of them in ~25 s (1.2 GB peak memory) on an Apple M-series
@@ -69,7 +92,7 @@ _build/native/release/build/cmd/nael/nael.exe /tmp/init.ndjson
 | [`kernel/inductive_claimed.mbt`](kernel/inductive_claimed.mbt) | Compares the exported inductive types and recursors with the generated ones |
 | [`kernel/nested.mbt`](kernel/nested.mbt) | Nested inductive types: translated to auxiliary mutual types and back |
 | [`kernel/quot.mbt`](kernel/quot.mbt) | Quotients: `Quot`, `Quot.mk`, `Quot.lift`, `Quot.ind` with kernel-built types, and their reduction |
-| [`export/export.mbt`](export/export.mbt) | NDJSON parser |
+| [`export/export.mbt`](export/export.mbt) | Streaming NDJSON parser |
 | [`cmd/nael`](cmd/nael/main.mbt) | Command-line checker |
 | [`cmd/bench`](cmd/bench/main.mbt) | Times reading, parsing and checking an export |
 
@@ -77,6 +100,12 @@ Tests sit next to the code: [`export/export_test.mbt`](export/export_test.mbt) c
 in [`tests/lean`](tests/lean) and the declarations nael must accept or reject (bad proofs, non-positive
 inductives, a tampered `Nat.rec` or `Quot.ind`, tampered mutual/nested recursors, invalid nested
 occurrences, wrong `Quot.lift` results and string equalities).
+[`export/soundness_test.mbt`](export/soundness_test.mbt) audits nael against Lean's kernel soundness
+fixes around v4.33.1: `is_prop` must require a sort (lean4#14807), `is_def_eq` must not depend on
+earlier queries (lean4#14806), and occurrences of the types being declared must be uniform and
+well typed, also in the parameters of nested occurrences (lean4#14576, lean4#14582).
+Exports in [`tests/lean/reject`](tests/lean/reject) contain declarations nael must reject, so CI
+does not require them to check cleanly; the test asserts the exact set of rejections.
 The `*_wbtest.mbt` files test kernel internals.
 
 ## ⚡ Design notes
@@ -91,6 +120,10 @@ The `*_wbtest.mbt` files test kernel internals.
   environment instead of to all the work done checking it.
 - **Parsing** 📄: the export is read as bytes. Name, level and expression lines (nearly all
   of them) are tokenized into reused buffers; other lines go through `@json.parse`.
+- **Streaming** 🌊: `@export.Parser` is fed the export in chunks (16 MB in the native build) and
+  hands on each declaration as soon as its line is read; `nael` checks it right away and drops
+  it. Neither the input nor the declarations are held in memory, so exports of any size (over
+  2 GiB, e.g. all of Mathlib) can be checked.
 - **Locally nameless** 📛: binders are opened with free variables. Runs of binders are
   opened and closed with one substitution (`instantiate_rev` / `abstract_fvars`) rather
   than one per binder.
