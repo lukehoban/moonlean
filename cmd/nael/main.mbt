@@ -98,18 +98,27 @@ priv struct Checker {
 ///|
 fn Checker::new(opts : Options) -> Checker {
   let summary = Summary::new()
+  // Keep only what later declarations can use: theorem values are dropped
+  // once checked (and built again from the export's records if one has to be
+  // unfolded). Not with -j, where theorems are trusted while the export is
+  // read and checked afterwards, by workers sharing this process's memory.
+  let drop_proofs = opts.jobs <= 1
   let parser = if opts.keep_going {
-    @export.Parser::new(on_unsupported=u => {
+    @export.Parser::new(drop_proofs~, on_unsupported=u => {
       eprintln("skipped (unsupported): \{u.name}: \{u.reason}")
       summary.skip(u)
     })
   } else {
-    @export.Parser::new()
+    @export.Parser::new(drop_proofs~)
+  }
+  let env = @kernel.Env::new(max_depth~)
+  if drop_proofs {
+    env.drop_theorem_values(n => parser.theorem_value(n))
   }
   {
     opts,
     parser,
-    env: @kernel.Env::new(max_depth~),
+    env,
     summary,
     pool: if opts.jobs > 1 {
       Some(Pool::new(opts.jobs))

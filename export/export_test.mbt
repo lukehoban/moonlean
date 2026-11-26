@@ -1019,3 +1019,79 @@ test "unsupported declarations are skipped only on request" {
     "11 S S: S is unsafe: unsafe declarations are not supported",
   ])
 }
+
+// Dropping theorem values
+
+///|
+/// Checks an export as cmd/nael does, dropping theorem values once checked;
+/// returns the errors, by declaration.
+fn check_dropping(data : Bytes) -> Array[String] raise {
+  let p = @export.Parser::new(drop_proofs=true)
+  let env = @kernel.Env::new()
+  env.drop_theorem_values(n => p.theorem_value(n))
+  let errors = []
+  let on_decl = d => {
+    let msg = add_error(env, d)
+    if msg != "" {
+      errors.push("\{d.name()}: \{msg}")
+    }
+  }
+  p.feed(data, on_decl)
+  p.finish(on_decl)
+  errors
+}
+
+///|
+test "exports check with theorem values dropped" {
+  for
+    file in [
+      "abbrevargs.ndjson", "basic.ndjson", "funext.ndjson", "mutual.ndjson", "nested.ndjson",
+      "probes.ndjson", "quotproj.ndjson", "recstruct.ndjson", "strdecide.ndjson",
+    ] {
+    let errors = check_dropping(@fs.read_file_to_bytes("tests/lean/\{file}"))
+    assert_eq(errors, [], msg=file)
+  }
+}
+
+///|
+test "dropped theorem values are rebuilt" {
+  // theorem T : ∀ p : Prop, p → p := fun p h => h; e reuses its value's id
+  // (no longer built) and bad has a wrong value.
+  let input =
+    #|{"in":1,"str":{"pre":0,"str":"T"}}
+    #|{"in":2,"str":{"pre":0,"str":"p"}}
+    #|{"in":3,"str":{"pre":0,"str":"h"}}
+    #|{"in":4,"str":{"pre":0,"str":"e"}}
+    #|{"in":5,"str":{"pre":0,"str":"bad"}}
+    #|{"ie":0,"sort":0}
+    #|{"bvar":0,"ie":1}
+    #|{"bvar":1,"ie":2}
+    #|{"forallE":{"binderInfo":"default","body":2,"name":3,"type":1},"ie":3}
+    #|{"forallE":{"binderInfo":"default","body":3,"name":2,"type":0},"ie":4}
+    #|{"ie":5,"lam":{"binderInfo":"default","body":1,"name":3,"type":1}}
+    #|{"ie":6,"lam":{"binderInfo":"default","body":5,"name":2,"type":0}}
+    #|{"thm":{"all":[1],"levelParams":[],"name":1,"type":4,"value":6}}
+    #|{"def":{"all":[4],"hints":"abbrev","levelParams":[],"name":4,"safety":"safe","type":4,"value":6}}
+    #|{"ie":7,"lam":{"binderInfo":"default","body":2,"name":3,"type":1}}
+    #|{"ie":8,"lam":{"binderInfo":"default","body":7,"name":2,"type":0}}
+    #|{"thm":{"all":[5],"levelParams":[],"name":5,"type":4,"value":8}}
+  let p = @export.Parser::new(drop_proofs=true)
+  let env = @kernel.Env::new()
+  env.drop_theorem_values(n => p.theorem_value(n))
+  let errors = []
+  let on_decl = d => {
+    let msg = add_error(env, d)
+    if msg != "" {
+      errors.push(d.name())
+    }
+  }
+  p.feed(@utf8.encode(input), on_decl)
+  p.finish(on_decl)
+  assert_eq(errors, ["bad"])
+  let value = lam(
+    "p",
+    @kernel.sort(@kernel.Level::Zero),
+    lam("h", bv(0), bv(0)),
+  )
+  assert_true(p.theorem_value("T") == value)
+}

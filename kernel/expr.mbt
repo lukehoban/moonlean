@@ -159,7 +159,7 @@ fn InternTable::find_app(
 
 ///|
 fn InternTable::insert(self : InternTable, e : Expr) -> Unit {
-  if (self.size + 1) * 2 > self.slots.length() {
+  if (self.size + 1) * 4 > self.slots.length() * 3 {
     let old = self.slots
     self.hashes = FixedArray::make(old.length() * 2, 0)
     self.slots = FixedArray::make(old.length() * 2, None)
@@ -282,16 +282,35 @@ fn mk(node : Node) -> Expr {
 }
 
 ///|
-/// Starts a scratch generation of interned nodes.
-fn begin_scratch() -> Unit {
-  scratch_active.val = true
-  scratch_base.val = next_id.val
+/// How many `begin_scratch` calls have not been ended yet.
+let scratch_depth : Ref[Int32] = Ref(0)
+
+///|
+/// Roots passed to nested `end_scratch` calls, promoted by the outermost one.
+let scratch_roots : Array[Expr] = []
+
+///|
+/// Starts a scratch generation of interned nodes. Calls may be nested: the
+/// generation ends with the outermost `end_scratch`. The export parser starts
+/// one before it builds a declaration's terms, so that only the terms
+/// `Env::add` keeps outlive it.
+pub fn begin_scratch() -> Unit {
+  scratch_depth.val += 1
+  if scratch_depth.val == 1 {
+    scratch_active.val = true
+    scratch_base.val = next_id.val
+  }
 }
 
 ///|
-/// Ends the scratch generation: the nodes reachable from roots are kept, the
-/// other scratch nodes are dropped.
-fn end_scratch(roots : Array[Expr]) -> Unit {
+/// Ends the scratch generation: the nodes reachable from roots (and from the
+/// roots of nested calls) are kept, the other scratch nodes are dropped.
+pub fn end_scratch(roots : Array[Expr]) -> Unit {
+  scratch_roots.append(roots)
+  scratch_depth.val -= 1
+  if scratch_depth.val > 0 {
+    return
+  }
   let base = scratch_base.val
   fn promote(e : Expr) -> Unit {
     if e.id <= base ||
@@ -319,12 +338,23 @@ fn end_scratch(roots : Array[Expr]) -> Unit {
     interned.insert(e)
   }
 
-  for r in roots {
+  for r in scratch_roots {
     promote(r)
   }
+  scratch_roots.clear()
   scratch_active.val = false
   scratch_base.val = 2147483647
   scratch.val = InternTable::new(scratch_capacity)
+}
+
+///|
+/// Whether e is in the permanent generation: outside a scratch generation,
+/// whether it is still the unique node for its structure.
+pub fn is_permanent(e : Expr) -> Bool {
+  e.id <= scratch_base.val &&
+  !(e.node is FVar(_, _, _)) &&
+  interned.find(e.node, e.hash) is Some(x) &&
+  physical_equal(x, e)
 }
 
 ///|

@@ -329,36 +329,59 @@ fn Parser::fast_line(self : Parser, d : Bytes, s : Int32, e : Int32) -> Bool {
       set(self.levels, i, Some(l))
     }
     _ => {
-      guard self.fast_expr(d, kind, v) is Some(x) else { return false }
-      set(self.exprs, i, Some(x))
+      guard self.fast_expr(d, i, kind, v) else { return false }
     }
   }
   true
 }
 
 ///|
+/// Defines expression id i, returning false if the line has to go through
+/// the general path.
 fn Parser::fast_expr(
   self : Parser,
   d : Bytes,
+  i : Int32,
   kind : Int32,
   v : Int32,
-) -> @kernel.Expr? {
+) -> Bool {
   let tk = self.tokens
-  let name = k => entry(self.names, tk.num(tk.field(d, v, k)))
-  let expr = k => entry(self.exprs, tk.num(tk.field(d, v, k)))
-  let kind_is = k => tk.key_is(d, kind, k)
-  if kind_is("app") {
-    guard expr("fn") is Some(f) && expr("arg") is Some(a) else { return None }
-    Some(@kernel.app(f, a))
-  } else if kind_is("lam") || kind_is("forallE") {
-    guard name("name") is Some(n) &&
-      expr("type") is Some(t) &&
-      expr("body") is Some(b) else {
-      return None
+  let t = self.exprs
+  let name_id = k => {
+    let n = tk.num(tk.field(d, v, k))
+    if entry(self.names, n) is Some(_) {
+      n
+    } else {
+      -1
     }
+  }
+  let expr = k => {
+    let e = tk.num(tk.field(d, v, k))
+    if t.defined(e) {
+      e
+    } else {
+      -1
+    }
+  }
+  let kind_is = k => tk.key_is(d, kind, k)
+  let leaf = (e : @kernel.Expr?) => {
+    guard e is Some(e) else { return false }
+    t.set_live(i, e)
+    true
+  }
+  if kind_is("app") {
+    let f = expr("fn")
+    let a = expr("arg")
+    guard f >= 0 && a >= 0 else { return false }
+    t.app(i, f, a)
+  } else if kind_is("lam") || kind_is("forallE") {
+    let n = name_id("name")
+    let ty = expr("type")
+    let b = expr("body")
+    guard n >= 0 && ty >= 0 && b >= 0 else { return false }
     let bi = tk.field(d, v, "binderInfo")
     if bi < 0 {
-      return None
+      return false
     }
     let bi : @kernel.BinderInfo = if tk.kind[bi] != TStr {
       Default
@@ -371,52 +394,44 @@ fn Parser::fast_expr(
     } else {
       Default
     }
-    Some(
-      if kind_is("lam") {
-        @kernel.lam(n, t, b, bi)
-      } else {
-        @kernel.pi(n, t, b, bi)
-      },
-    )
+    t.binder(i, kind_is("lam"), n, ty, b, bi, self.names)
   } else if kind_is("const") {
     let us = tk.field(d, v, "us")
-    guard name("name") is Some(n) && us >= 0 && tk.kind[us] == TArr else {
-      return None
+    guard entry(self.names, tk.num(tk.field(d, v, "name"))) is Some(n) &&
+      us >= 0 &&
+      tk.kind[us] == TArr else {
+      return false
     }
     let ls = []
-    let mut t = us + 1
-    while tk.kind[t] != TEnd {
-      guard entry(self.levels, tk.num(t)) is Some(l) else { return None }
+    let mut u = us + 1
+    while tk.kind[u] != TEnd {
+      guard entry(self.levels, tk.num(u)) is Some(l) else { return false }
       ls.push(l)
-      t = tk.skip(t)
+      u = tk.skip(u)
     }
-    Some(@kernel.cnst(n, ls))
+    return leaf(Some(@kernel.cnst(n, ls)))
   } else if kind_is("letE") {
-    guard name("name") is Some(n) &&
-      expr("type") is Some(t) &&
-      expr("value") is Some(x) &&
-      expr("body") is Some(b) else {
-      return None
-    }
-    Some(@kernel.let_in(n, t, x, b))
+    let n = name_id("name")
+    let ty = expr("type")
+    let x = expr("value")
+    let b = expr("body")
+    guard n >= 0 && ty >= 0 && x >= 0 && b >= 0 else { return false }
+    t.let_in(i, n, ty, x, b, self.names)
   } else if kind_is("proj") {
     let idx = tk.num(tk.field(d, v, "idx"))
-    guard name("typeName") is Some(n) && idx >= 0 && expr("struct") is Some(s) else {
-      return None
-    }
-    Some(@kernel.proj(n, idx, s))
+    let n = name_id("typeName")
+    let s = expr("struct")
+    guard n >= 0 && idx >= 0 && idx < 1 << 27 && s >= 0 else { return false }
+    t.proj(i, n, idx, s, self.names)
   } else if kind_is("bvar") {
-    let i = tk.num(v)
-    if i < 0 {
-      None
-    } else {
-      Some(@kernel.bvar(i))
-    }
+    let b = tk.num(v)
+    return leaf(if b < 0 { None } else { Some(@kernel.bvar(b)) })
   } else if kind_is("sort") {
-    entry(self.levels, tk.num(v)).map(@kernel.sort)
+    return leaf(entry(self.levels, tk.num(v)).map(@kernel.sort))
   } else if kind_is("strVal") {
-    self.text(d, v, TStr).map(@kernel.str)
+    return leaf(self.text(d, v, TStr).map(@kernel.str))
   } else {
-    None
+    return false
   }
+  true
 }

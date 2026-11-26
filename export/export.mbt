@@ -27,29 +27,52 @@ pub(all) struct Unsupported {
 pub struct Parser {
   priv names : Array[String?]
   priv levels : Array[@kernel.Level?]
-  priv exprs : Array[@kernel.Expr?]
+  priv exprs : ExprTable
+  priv theorems : @hashmap.HashMap[String, Int32] // value ids (drop_proofs)
   priv tokens : Tokens // for fast_line
   priv carry : Buffer // an unfinished line from the previous chunk
   priv mut line_no : Int32
   priv on_unsupported : ((Unsupported) -> Unit)?
   priv mut unsafe_const : String? // an unsafe constant on the current line
+  priv mut in_decl : Bool // a scratch generation was started for a declaration
 }
 
 ///|
 /// A new parser. An unsupported declaration (an unsafe one, or one of an
 /// unknown kind) is an error, unless on_unsupported is given: then it is
 /// skipped and passed to on_unsupported, and parsing continues.
-pub fn Parser::new(on_unsupported? : (Unsupported) -> Unit) -> Parser {
+///
+/// With drop_proofs, the terms of each declaration are built in a scratch
+/// generation of the intern table, which ends after on_decl (see `feed`)
+/// returns, so on_decl must add the declaration to the environment (or drop
+/// it) right away. Only the terms the environment keeps stay in memory: with
+/// `env.drop_theorem_values(parser.theorem_value(_))`, not theorem values.
+/// The other expressions are kept as compact records, from which they can be
+/// built again.
+pub fn Parser::new(
+  on_unsupported? : (Unsupported) -> Unit,
+  drop_proofs~ : Bool = false,
+) -> Parser {
   {
     names: [Some("")],
     levels: [Some(Zero)],
-    exprs: [],
+    exprs: ExprTable::new(drop_proofs),
+    theorems: @hashmap.HashMap([]),
     tokens: Tokens::new(),
     carry: Buffer(),
     line_no: 0,
     on_unsupported,
     unsafe_const: None,
+    in_decl: false,
   }
+}
+
+///|
+/// The value of a theorem read by a parser that drops proofs, built again.
+/// Called while a declaration is added, so it is built in its scratch
+/// generation and dropped afterwards.
+pub fn Parser::theorem_value(self : Parser, name : String) -> @kernel.Expr {
+  self.exprs.get(self.theorems[name], self.names)
 }
 
 ///|
@@ -138,6 +161,7 @@ fn Parser::line(
     _ => fail("line \{n}: invalid UTF-8")
   }
   self.unsafe_const = None
+  defer self.end_decl()
   let decl = self.parse_line(@json.parse(line, preserve_number_repr=true)) catch {
     ExportError(msg) => fail("line \{n}: \{msg}")
     e => fail("line \{n}: \{e}")
@@ -171,6 +195,28 @@ fn Parser::unsupported(
 }
 
 ///|
+/// Starts building a declaration's terms (see `Parser::new`).
+/// Only a theorem's value is built in a scratch generation: the other terms
+/// of a declaration are kept by the environment anyway.
+fn Parser::begin_decl(self : Parser) -> Unit {
+  if self.exprs.drop_proofs && !self.in_decl {
+    self.in_decl = true
+    @kernel.begin_scratch()
+  }
+}
+
+///|
+fn Parser::end_decl(self : Parser) -> Unit {
+  if self.in_decl {
+    self.in_decl = false
+    @kernel.end_scratch([])
+  }
+  if self.exprs.drop_proofs {
+    self.exprs.settle()
+  }
+}
+
+///|
 /// Each line is an object with an optional id ("in", "il" or "ie") and one
 /// key naming its kind, e.g. `{"ie": 5, "app": {"fn": 3, "arg": 4}}`.
 fn Parser::parse_line(
@@ -190,7 +236,7 @@ fn Parser::parse_line(
   match id {
     Some(("in", i)) => set(self.names, i, Some(self.parse_name(k, v)))
     Some(("il", i)) => set(self.levels, i, Some(self.parse_level(k, v)))
-    Some((_, i)) => set(self.exprs, i, Some(self.parse_expr(k, v)))
+    Some((_, i)) => self.parse_expr(i, k, v)
     None =>
       if k == "meta" {
         guard at(at(v, "format"), "version") is String(ver) &&
@@ -270,7 +316,25 @@ fn Parser::level(self : Parser, j : Json) -> @kernel.Level raise ExportError {
 
 ///|
 fn Parser::expr(self : Parser, j : Json) -> @kernel.Expr raise ExportError {
-  lookup(self.exprs, j, "expression")
+  self.exprs.get(self.expr_id(j), self.names)
+}
+
+///|
+/// A defined expression id.
+fn Parser::expr_id(self : Parser, j : Json) -> Int32 raise ExportError {
+  let i = int(j)
+  guard self.exprs.defined(i) else { fail("unknown expression index \{i}") }
+  i
+}
+
+///|
+/// A defined name id.
+fn Parser::name_id(self : Parser, j : Json) -> Int32 raise ExportError {
+  let i = int(j)
+  guard i >= 0 && i < self.names.length() && self.names[i] is Some(_) else {
+    fail("unknown name index \{i}")
+  }
+  i
 }
 
 ///|
@@ -333,52 +397,68 @@ fn binder_info(j : Json) -> @kernel.BinderInfo {
 }
 
 ///|
+/// Defines expression id i by a line of kind k.
 fn Parser::parse_expr(
   self : Parser,
+  i : Int32,
   k : String,
   v : Json,
-) -> @kernel.Expr raise ExportError {
+) -> Unit raise ExportError {
+  let t = self.exprs
+  let leaf = e => t.set_live(i, e)
   match k {
-    "bvar" => @kernel.bvar(int(v))
-    "sort" => @kernel.sort(self.level(v))
+    "bvar" => leaf(@kernel.bvar(int(v)))
+    "sort" => leaf(@kernel.sort(self.level(v)))
     "const" =>
-      @kernel.cnst(
-        self.name(at(v, "name")),
-        self.list(at(v, "us"), Parser::level),
+      leaf(
+        @kernel.cnst(
+          self.name(at(v, "name")),
+          self.list(at(v, "us"), Parser::level),
+        ),
       )
-    "app" => @kernel.app(self.expr(at(v, "fn")), self.expr(at(v, "arg")))
-    "lam" | "forallE" => {
-      let mk = if k == "lam" { @kernel.lam } else { @kernel.pi }
-      mk(
-        self.name(at(v, "name")),
-        self.expr(at(v, "type")),
-        self.expr(at(v, "body")),
+    "app" => t.app(i, self.expr_id(at(v, "fn")), self.expr_id(at(v, "arg")))
+    "lam" | "forallE" =>
+      t.binder(
+        i,
+        k == "lam",
+        self.name_id(at(v, "name")),
+        self.expr_id(at(v, "type")),
+        self.expr_id(at(v, "body")),
         binder_info(at(v, "binderInfo")),
+        self.names,
+      )
+    "letE" =>
+      t.let_in(
+        i,
+        self.name_id(at(v, "name")),
+        self.expr_id(at(v, "type")),
+        self.expr_id(at(v, "value")),
+        self.expr_id(at(v, "body")),
+        self.names,
+      )
+    "proj" => {
+      let idx = int(at(v, "idx"))
+      if idx < 0 || idx >= 1 << 27 {
+        fail("bad projection index \{idx}")
+      }
+      t.proj(
+        i,
+        self.name_id(at(v, "typeName")),
+        idx,
+        self.expr_id(at(v, "struct")),
+        self.names,
       )
     }
-    "letE" =>
-      @kernel.let_in(
-        self.name(at(v, "name")),
-        self.expr(at(v, "type")),
-        self.expr(at(v, "value")),
-        self.expr(at(v, "body")),
-      )
-    "proj" =>
-      @kernel.proj(
-        self.name(at(v, "typeName")),
-        int(at(v, "idx")),
-        self.expr(at(v, "struct")),
-      )
     "natVal" => {
       let s = string(v)
       if s.is_empty() || !s.iter().all(c => c >= '0' && c <= '9') {
         fail("bad natural number literal \{s}")
       }
-      @kernel.nat(try! @string.parse_bigint(s))
+      leaf(@kernel.nat(try! @string.parse_bigint(s)))
     }
-    "strVal" => @kernel.str(string(v))
+    "strVal" => leaf(@kernel.str(string(v)))
     // Metadata has no logical meaning; keep only the wrapped expression.
-    "mdata" => self.expr(at(v, "expr"))
+    "mdata" => t.same_as(i, self.expr_id(at(v, "expr")))
     _ => fail("unknown expression kind \{k}")
   }
 }
@@ -413,7 +493,16 @@ fn Parser::parse_decl(
           Defn(self.expr(at(c, "value")), Parser::hints(at(c, "hints"))),
         ),
       )
-    "thm" => Single(self.constant(c, Thm(self.expr(at(c, "value")))))
+    "thm" => {
+      let value = self.expr_id(at(c, "value"))
+      let thm = self.constant(c, Axiom)
+      self.begin_decl()
+      let thm = { ..thm, kind: Thm(self.exprs.get(value, self.names)), }
+      if self.exprs.drop_proofs {
+        self.theorems[thm.name] = value
+      }
+      Single(thm)
+    }
     "opaque" => Single(self.constant(c, Opaque(self.expr(at(c, "value")))))
     "quot" => {
       let kind : @kernel.QuotKind = match at(c, "kind") {
