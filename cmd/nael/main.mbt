@@ -13,7 +13,14 @@
 /// checking continues. Declarations that then fail only because they use a
 /// constant of a failed declaration are cascades: they are counted, and
 /// listed with -v, but only the root causes are reported as errors and
-/// listed at the end (see Summary).
+/// listed at the end (see Summary). Declarations that nael does not
+/// support, such as unsafe ones, are skipped and reported, rather than
+/// stopping the parse; their dependents fail as cascades. Any failure or skip
+/// makes the exit status 1.
+///
+/// With -v, each declaration's name is printed to stderr before it is
+/// checked, so a crash or hang can be traced to it, and `✓ name` to stdout
+/// once it has passed.
 ///
 /// With -j N (native only), checking is split across N worker processes,
 /// each started as `nael --shard K/N`: every worker parses the export and adds
@@ -105,12 +112,20 @@ priv struct Checker {
 
 ///|
 fn Checker::new(opts : Options) -> Checker {
-  {
-    opts,
-    parser: @export.Parser::new(),
-    env: @kernel.Env::new(),
-    summary: Summary::new(),
+  let summary = Summary::new()
+  let parser = if opts.keep_going {
+    @export.Parser::new(on_unsupported=u => {
+      // Every -j worker sees every skip; the first one reports it.
+      let reported = !(opts.shard is Some((k, _)) && k != 0)
+      if reported {
+        eprintln("skipped (unsupported): \{u.name}: \{u.reason}")
+      }
+      summary.skip(u, reported~)
+    })
+  } else {
+    @export.Parser::new()
   }
+  { opts, parser, env: @kernel.Env::new(max_depth~), summary, }
 }
 
 ///|
@@ -123,6 +138,9 @@ fn Checker::add(self : Checker, d : @kernel.Decl) -> Unit {
     None => true
   }
   s.total += 1
+  if opts.verbose && owned {
+    eprintln("checking \{d.name()}")
+  }
   try {
     if owned {
       self.env.add(d)
@@ -160,17 +178,21 @@ fn parse_error(msg : String) -> Unit {
 ///|
 /// Parses and checks the next data[:len] bytes of the export.
 fn Checker::feed(self : Checker, data : Bytes, len : Int32) -> Unit {
-  self.parser.feed(data, len~, d => self.add(d)) catch {
-    ExportError(msg) => parse_error(msg)
-  }
+  on_stack(() => {
+    self.parser.feed(data, len~, d => self.add(d)) catch {
+      ExportError(msg) => parse_error(msg)
+    }
+  })
 }
 
 ///|
 /// Finishes the export and returns the outcome.
 fn Checker::finish(self : Checker) -> Summary {
-  self.parser.finish(d => self.add(d)) catch {
-    ExportError(msg) => parse_error(msg)
-  }
+  on_stack(() => {
+    self.parser.finish(d => self.add(d)) catch {
+      ExportError(msg) => parse_error(msg)
+    }
+  })
   self.summary
 }
 
@@ -185,7 +207,7 @@ fn report(s : Summary) -> Unit {
   for line in s.lines() {
     println(line)
   }
-  if s.failed > 0 {
+  if !s.ok() {
     @env.exit(1)
   }
 }
@@ -199,7 +221,7 @@ fn finish_here(opts : Options, s : Summary) -> Unit {
     for line in s.shard_lines() {
       println(line)
     }
-    @env.exit(if s.failed > 0 { 1 } else { 0 })
+    @env.exit(if s.ok() { 0 } else { 1 })
   }
   report(s)
 }

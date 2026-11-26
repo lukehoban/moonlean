@@ -13,6 +13,8 @@ pub fn bvar(Int32) -> Expr
 
 pub fn cnst(String, Array[Level]) -> Expr
 
+pub let default_max_depth : Int32
+
 pub fn lam(String, Expr, Expr, BinderInfo) -> Expr
 
 pub fn let_in(String, Expr, Expr, Expr) -> Expr
@@ -70,17 +72,19 @@ pub(all) enum Decl {
   Single(ConstantInfo)
   Inductive(Array[ConstantInfo], Array[ConstantInfo], Array[ConstantInfo])
 }
+pub fn Decl::constants(Self) -> Array[String]
 pub fn Decl::name(Self) -> String
 
 pub struct Env {
   consts : @hashmap.HashMap[String, ConstantInfo]
   inst_cache : @hashmap.HashMap[(Expr, Bool), Expr]
   added : Array[String]
+  max_depth : Int32
 }
 pub fn Env::add(Self, Decl) -> Unit raise KernelError
 pub fn Env::add_trusted(Self, Decl) -> Unit raise KernelError
 pub fn Env::get(Self, String) -> ConstantInfo?
-pub fn Env::new() -> Self
+pub fn Env::new(max_depth? : Int32) -> Self
 
 pub struct Expr {
   id : Int32

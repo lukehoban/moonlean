@@ -21,7 +21,14 @@ pub struct Parser {
 }
 pub fn Parser::feed(Self, Bytes, len? : Int32, (@kernel.Decl) -> Unit) -> Unit raise ExportError
 pub fn Parser::finish(Self, (@kernel.Decl) -> Unit) -> Unit raise ExportError
-pub fn Parser::new() -> Self
+pub fn Parser::new(on_unsupported? : (Unsupported) -> Unit) -> Self
+
+pub(all) struct Unsupported {
+  line : Int32
+  name : String
+  constants : Array[String]
+  reason : String
+}
 
 // Type aliases
 

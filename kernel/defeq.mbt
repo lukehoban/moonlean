@@ -12,6 +12,10 @@ fn TypeChecker::is_def_eq(
   if self.eqv_cache.get((t, s)) is Some(r) {
     return r
   }
+  self.enter()
+  defer {
+    self.depth -= 1
+  }
   let r = self.is_def_eq_core(t, s)
   self.eqv_cache[(t, s)] = r
   r

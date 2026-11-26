@@ -192,6 +192,7 @@ fn Summary::merge_line(self : Summary, line : String) -> Bool? {
   let arg = rest.clamped_view(start=j + 1).to_owned()
   match line.clamped_view(end=i) {
     "root" => self.roots.push((count, arg))
+    "skipped" => self.skipped.push((count, arg))
     "cascades" =>
       self.cascades[arg] = self.cascades.get(arg).unwrap_or(0) + count
     "shard" => {

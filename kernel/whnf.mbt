@@ -11,6 +11,10 @@ fn TypeChecker::whnf_core(
   if self.whnf_core_cache.get(e) is Some(r) {
     return r
   }
+  self.enter()
+  defer {
+    self.depth -= 1
+  }
   let r = match e.node {
     Let(_, _, v, body) => self.whnf_core(instantiate(body, v))
     Proj(_, idx, s) =>
@@ -45,6 +49,10 @@ fn TypeChecker::whnf(self : TypeChecker, e : Expr) -> Expr raise KernelError {
   }
   if self.whnf_cache.get(e) is Some(r) {
     return r
+  }
+  self.enter()
+  defer {
+    self.depth -= 1
   }
   let mut r = e
   while true {

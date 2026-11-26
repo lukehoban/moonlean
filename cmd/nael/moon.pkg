@@ -23,9 +23,12 @@ pkgtype(kind: "executable")
 
 options(
   "allow-experimental-packages": true,
+  "native-stub": [ "stack.c" ],
   targets: {
     "main_native.mbt": [ "native" ],
     "main_native_wbtest.mbt": [ "native" ],
     "main_other.mbt": [ "not", "native" ],
+    "stack_native.mbt": [ "native" ],
+    "stack_other.mbt": [ "not", "native" ],
   },
 )

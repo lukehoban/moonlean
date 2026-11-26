@@ -92,6 +92,15 @@ pub fn Decl::name(self : Decl) -> String {
 }
 
 ///|
+/// The names of the constants the declaration adds.
+pub fn Decl::constants(self : Decl) -> Array[String] {
+  match self {
+    Single(c) => [c.name]
+    Inductive(types, ctors, recs) => [..types, ..ctors, ..recs].map(c => c.name)
+  }
+}
+
+///|
 /// The value of a definition, theorem or opaque.
 fn ConstantInfo::value(self : ConstantInfo) -> Expr? {
   match self.kind {
@@ -121,11 +130,24 @@ pub struct Env {
   // universe levels. Const nodes are hash-consed, so the node identifies them.
   inst_cache : @hashmap.HashMap[(Expr, Bool), Expr]
   added : Array[String] // constants added by the current declaration
+  max_depth : Int32 // see TypeChecker::enter
 }
 
 ///|
-pub fn Env::new() -> Env {
-  { consts: @hashmap.HashMap([]), inst_cache: @hashmap.HashMap([]), added: [], }
+/// A new, empty environment. max_depth bounds how deeply type inference,
+/// reduction and definitional equality checks may nest while checking a
+/// declaration. A declaration that needs more fails with "deep recursion",
+/// rather than overflowing the stack and crashing. The default suits the
+/// target's default stack, which runs out at around 21,000 nested calls
+/// (native, 8 MB), 380 (JavaScript) and 570 (wasm-gc). Checking all of Init
+/// and Std needs about 6,200.
+pub fn Env::new(max_depth~ : Int32 = default_max_depth) -> Env {
+  {
+    consts: @hashmap.HashMap([]),
+    inst_cache: @hashmap.HashMap([]),
+    added: [],
+    max_depth,
+  }
 }
 
 ///|
