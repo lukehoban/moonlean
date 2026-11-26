@@ -22,21 +22,16 @@
 /// checked, so a crash or hang can be traced to it, and `✓ name` to stdout
 /// once it has passed.
 ///
-/// With -j N (native only), checking is split across N worker processes,
-/// each started as `nael --shard K/N`: every worker parses the export and adds
-/// all declarations, but fully checks only those whose index is K mod N and
-/// trusts the others (see Env::add_trusted). Every declaration is still fully
-/// checked by exactly one worker, against the same preceding constants. Each
-/// worker holds its own environment, so peak memory grows with N. If a
-/// declaration fails, the other workers still trust it, so with -k only
-/// dependents in the failing worker's own shard are reported as failing.
-/// With stdin, the parent reads it once and passes it on to every worker; a
-/// `.zst` file is decompressed by each worker.
+/// With -j N (native only), definitions, theorems and opaques are checked by
+/// up to N worker processes forked from the one that reads the export, which
+/// share its environment copy-on-write (see Pool). Every declaration is still
+/// checked once, against the constants that precede it. With -k, a failing
+/// declaration is reported, but declarations depending on it are checked as
+/// if it were valid (so they are not cascades).
 priv struct Options {
   verbose : Bool
   keep_going : Bool
   jobs : Int32
-  shard : (Int32, Int32)? // (k, n)
   path : String
 }
 
@@ -62,7 +57,6 @@ fn parse_options() -> Options {
   let mut verbose = false
   let mut keep_going = false
   let mut jobs = 1
-  let mut shard = None
   let mut path = None
   for rest = args[:] {
     match rest {
@@ -79,16 +73,6 @@ fn parse_options() -> Options {
         jobs = parse_count(n)
         continue rest
       }
-      ["--shard", s, .. rest] => {
-        guard s.split("/").collect() is [k, n] else { usage() |> ignore }
-        let k = @string.parse_int(k) catch { _ => -1 }
-        let n = parse_count(n)
-        if k < 0 || k >= n {
-          usage() |> ignore
-        }
-        shard = Some((k, n))
-        continue rest
-      }
       [p, .. rest] if path is None && (p == "-" || !p.has_prefix("-")) => {
         path = Some(p)
         continue rest
@@ -97,7 +81,7 @@ fn parse_options() -> Options {
     }
   }
   guard path is Some(path) else { usage() }
-  { verbose, keep_going, jobs, shard, path, }
+  { verbose, keep_going, jobs, path, }
 }
 
 ///|
@@ -108,6 +92,7 @@ priv struct Checker {
   parser : @export.Parser
   env : @kernel.Env
   summary : Summary
+  pool : Pool? // with -j
 }
 
 ///|
@@ -115,57 +100,92 @@ fn Checker::new(opts : Options) -> Checker {
   let summary = Summary::new()
   let parser = if opts.keep_going {
     @export.Parser::new(on_unsupported=u => {
-      // Every -j worker sees every skip; the first one reports it.
-      let reported = !(opts.shard is Some((k, _)) && k != 0)
-      if reported {
-        eprintln("skipped (unsupported): \{u.name}: \{u.reason}")
-      }
-      summary.skip(u, reported~)
+      eprintln("skipped (unsupported): \{u.name}: \{u.reason}")
+      summary.skip(u)
     })
   } else {
     @export.Parser::new()
   }
-  { opts, parser, env: @kernel.Env::new(max_depth~), summary, }
+  {
+    opts,
+    parser,
+    env: @kernel.Env::new(max_depth~),
+    summary,
+    pool: if opts.jobs > 1 {
+      Some(Pool::new(opts.jobs))
+    } else {
+      None
+    },
+  }
 }
 
 ///|
 fn Checker::add(self : Checker, d : @kernel.Decl) -> Unit {
-  let opts = self.opts
-  let s = self.summary
-  let i = s.total
-  let owned = match opts.shard {
-    Some((k, n)) => i % n == k
-    None => true
+  let i = self.summary.total
+  self.summary.total += 1
+  if self.pool is Some(pool) && deferred(d) && !self.uses_failed(d) {
+    pool.add(self.env, d) catch {
+      KernelError(msg) => self.fail(i, d, msg)
+    }
+    return
   }
-  s.total += 1
-  if opts.verbose && owned {
+  if self.opts.verbose {
     eprintln("checking \{d.name()}")
   }
-  try {
-    if owned {
-      self.env.add(d)
-    } else {
-      self.env.add_trusted(d)
-    }
-  } catch {
+  self.env.add(d) catch {
     KernelError(msg) => {
-      // A declaration is reported by the worker that checks it.
-      match s.fail(i, d, msg, reported=owned) {
-        _ if !owned => ()
-        None => eprintln("error: \{msg}")
-        Some(root) =>
-          if opts.verbose {
-            eprintln("cascade: \{msg} (root cause: \{root})")
-          }
-      }
-      if !opts.keep_going {
-        @env.exit(1)
-      }
+      self.fail(i, d, msg)
       return
     }
   }
-  if opts.verbose && owned {
+  if self.opts.verbose {
     println("✓ \{d.name()}")
+  }
+}
+
+///|
+/// Whether d refers to a constant of a declaration that failed. With -j, it
+/// is then checked right away rather than trusted, so that it fails as it
+/// would without -j, rather than its dependents.
+fn Checker::uses_failed(self : Checker, d : @kernel.Decl) -> Bool {
+  let failed = self.summary.root_of
+  failed.length() > 0 &&
+  d is Single(c) &&
+  c.mentions(n => failed.contains(n)) is Some(_)
+}
+
+///|
+/// Reports that declaration d, at index i of the export, failed with msg, and
+/// stops unless -k is on.
+fn Checker::fail(
+  self : Checker,
+  i : Int32,
+  d : @kernel.Decl,
+  msg : String,
+) -> Unit {
+  self.record(i, d, msg)
+  if !self.opts.keep_going {
+    if self.pool is Some(pool) {
+      pool.stop()
+    }
+    @env.exit(1)
+  }
+}
+
+///|
+/// Records that declaration d, at index i of the export, failed with msg.
+fn Checker::record(
+  self : Checker,
+  i : Int32,
+  d : @kernel.Decl,
+  msg : String,
+) -> Unit {
+  match self.summary.fail(i, d, msg) {
+    None => eprintln("error: \{msg}")
+    Some(root) =>
+      if self.opts.verbose {
+        eprintln("cascade: \{msg} (root cause: \{root})")
+      }
   }
 }
 
@@ -192,6 +212,10 @@ fn Checker::finish(self : Checker) -> Summary {
     self.parser.finish(d => self.add(d)) catch {
       ExportError(msg) => parse_error(msg)
     }
+    // Workers are forked from this thread, so they check on its stack too.
+    if self.pool is Some(pool) {
+      pool.finish(self)
+    }
   })
   self.summary
 }
@@ -210,18 +234,4 @@ fn report(s : Summary) -> Unit {
   if !s.ok() {
     @env.exit(1)
   }
-}
-
-///|
-/// Reports the result of the checks in this process: the whole export, or
-/// one shard of it.
-fn finish_here(opts : Options, s : Summary) -> Unit {
-  if opts.shard is Some(_) {
-    // Read by the parent process (see run_jobs).
-    for line in s.shard_lines() {
-      println(line)
-    }
-    @env.exit(if s.ok() { 0 } else { 1 })
-  }
-  report(s)
 }

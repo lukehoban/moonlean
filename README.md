@@ -35,13 +35,15 @@ like a root cause, its dependents fail as its cascades, and the exit status is 1
 
 Terms in error messages are cut off with `…` after 2,000 characters; in a type mismatch, both
 sides are shown from shortly before where they first differ.
-`-j N` (native only) splits checking across N worker processes: each parses the whole export,
-fully checks every Nth declaration and adds the others unchecked, so every declaration is still
-checked once, against the same preceding constants. Memory grows with N (each worker holds the
-environment). With `-k`, a failing declaration is still trusted by the other workers.
+`-j N` (native only) checks definitions, theorems and opaques in up to N worker processes: one
+process reads the export, checking axioms, inductives and quotients and adding the rest unchecked,
+then forks workers that check batches of those, each against only the constants that precede it
+in the export. Workers share the environment with the parent copy-on-write, so memory grows only
+by what they touch, not by N environments. With `-k`, a definition, theorem or opaque that fails is
+reported, but declarations using it are checked as if it were valid (so they may be reported as
+root causes rather than cascades).
 The export is streamed, so it can be any size, and need not be on disk uncompressed (native only):
-`-` reads it from stdin (with `-j`, the parent reads stdin once and passes it to every worker), and
-a `.zst` file is decompressed through `zstd -dc`:
+`-` reads it from stdin, and a `.zst` file is decompressed through `zstd -dc`:
 
 ```sh
 lean4export Mathlib | nael.exe -k -          # check while exporting, nothing stored
@@ -73,7 +75,7 @@ Larger targets are checked together with all their `Init` dependencies:
 
 🏔️ **All of `Init`** (Lean 4.36.0): `lean4export Init` produces 58,547 declarations (347 MB NDJSON;
 not checked in), and nael checks all of them in ~25 s (1.2 GB peak memory) on an Apple M-series
-laptop, or ~7 s with `-j 8` (8.8 GB in total):
+laptop, or ~8 s with `-j 8` (about 1 GB in total: the workers share the parent's memory):
 
 ```sh
 LEAN_PATH="$(lean --print-libdir)" lean4export Init > /tmp/init.ndjson

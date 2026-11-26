@@ -60,6 +60,7 @@ pub(all) struct ConstantInfo {
   ty : Expr
   kind : ConstKind
 }
+pub fn ConstantInfo::mentions(Self, (String) -> Bool) -> String?
 
 pub(all) struct CtorVal {
   induct : String
@@ -75,16 +76,23 @@ pub(all) enum Decl {
 pub fn Decl::constants(Self) -> Array[String]
 pub fn Decl::name(Self) -> String
 
+type Entry
+
 pub struct Env {
-  consts : @hashmap.HashMap[String, ConstantInfo]
+  consts : @hashmap.HashMap[String, Entry]
   inst_cache : @hashmap.HashMap[(Expr, Bool), Expr]
   added : Array[String]
   max_depth : Int32
+  mut count : Int32
+  mut pos : Int32
+  mut limit : Int32
 }
 pub fn Env::add(Self, Decl) -> Unit raise KernelError
 pub fn Env::add_trusted(Self, Decl) -> Unit raise KernelError
+pub fn Env::check(Self, Decl, Int32) -> Unit raise KernelError
 pub fn Env::get(Self, String) -> ConstantInfo?
 pub fn Env::new(max_depth? : Int32) -> Self
+pub fn Env::next_pos(Self) -> Int32
 
 pub struct Expr {
   id : Int32

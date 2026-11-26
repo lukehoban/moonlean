@@ -1,7 +1,7 @@
 ///|
 fn main {
   let opts = parse_options()
-  if opts.jobs > 1 && opts.shard is None {
+  if opts.jobs > 1 {
     eprintln("nael: -j is only supported by the native build")
     @env.exit(2)
   }
@@ -21,5 +21,5 @@ fn main {
     }
   }
   c.feed(text, text.length())
-  finish_here(opts, c.finish())
+  report(c.finish())
 }

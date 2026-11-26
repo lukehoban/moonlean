@@ -125,12 +125,23 @@ fn ConstantInfo::rank(self : ConstantInfo) -> Int32 {
 
 ///|
 pub struct Env {
-  consts : @hashmap.HashMap[String, ConstantInfo]
+  consts : @hashmap.HashMap[String, Entry]
   // Types (false) and values (true) of constants instantiated at particular
   // universe levels. Const nodes are hash-consed, so the node identifies them.
   inst_cache : @hashmap.HashMap[(Expr, Bool), Expr]
   added : Array[String] // constants added by the current declaration
   max_depth : Int32 // see TypeChecker::enter
+  // Declarations are numbered in the order they are added (see `check`).
+  mut count : Int32 // declarations added so far
+  mut pos : Int32 // the number of the declaration being added or checked
+  mut limit : Int32 // constants of declarations numbered limit or later are hidden
+}
+
+///|
+/// A constant and the number of the declaration that added it.
+struct Entry {
+  info : ConstantInfo
+  pos : Int32
 }
 
 ///|
@@ -147,17 +158,23 @@ pub fn Env::new(max_depth~ : Int32 = default_max_depth) -> Env {
     inst_cache: @hashmap.HashMap([]),
     added: [],
     max_depth,
+    count: 0,
+    pos: 0,
+    limit: 2147483647,
   }
 }
 
 ///|
 pub fn Env::get(self : Env, n : String) -> ConstantInfo? {
-  self.consts.get(n)
+  match self.consts.get(n) {
+    Some(e) if e.pos < self.limit => Some(e.info)
+    _ => None
+  }
 }
 
 ///|
 fn Env::set_const(self : Env, c : ConstantInfo) -> Unit {
-  self.consts[c.name] = c
+  self.consts[c.name] = { info: c, pos: self.pos, }
   self.added.push(c.name)
 }
 
@@ -174,6 +191,29 @@ fn ConstantInfo::exprs(self : ConstantInfo) -> Array[Expr] {
     _ => ()
   }
   es
+}
+
+///|
+/// A constant that the type or value of this one refers to and satisfies
+/// pred, if any.
+pub fn ConstantInfo::mentions(
+  self : ConstantInfo,
+  pred : (String) -> Bool,
+) -> String? {
+  let mut found = None
+  for e in self.exprs() {
+    if e.any(e => {
+        if e.node is Const(n, _) && pred(n) {
+          found = Some(n)
+          true
+        } else {
+          false
+        }
+      }) {
+      break
+    }
+  }
+  found
 }
 
 ///|
@@ -219,6 +259,34 @@ fn[T] fail(msg : String) -> T raise KernelError {
 /// dropped afterwards, except for the terms of the constants that were added;
 /// caches that may refer to scratch terms are cleared with it.
 pub fn Env::add(self : Env, d : Decl) -> Unit raise KernelError {
+  self.pos = self.count
+  self.count += 1
+  self.run(d)
+}
+
+///|
+/// The number `add` or `add_trusted` gives the next declaration.
+pub fn Env::next_pos(self : Env) -> Int32 {
+  self.count
+}
+
+///|
+/// Checks declaration d, which was added (unchecked) by `add_trusted` as
+/// declaration number pos, against only the constants added before it, as
+/// `add` would have then. This lets declarations be checked out of order, once
+/// the whole export has been read (see `nael -j`).
+pub fn Env::check(self : Env, d : Decl, pos : Int32) -> Unit raise KernelError {
+  self.pos = pos
+  self.limit = pos
+  self.inst_cache.clear()
+  defer {
+    self.limit = 2147483647
+  }
+  self.run(d)
+}
+
+///|
+fn Env::run(self : Env, d : Decl) -> Unit raise KernelError {
   begin_scratch()
   let error = try {
     self.add_decl(d)
@@ -228,7 +296,7 @@ pub fn Env::add(self : Env, d : Decl) -> Unit raise KernelError {
   }
   let roots = []
   for n in self.added {
-    if self.consts.get(n) is Some(c) {
+    if self.get(n) is Some(c) {
       roots.append(c.exprs())
     }
   }
@@ -241,10 +309,8 @@ pub fn Env::add(self : Env, d : Decl) -> Unit raise KernelError {
 }
 
 ///|
-/// Adds a declaration whose type and value are checked elsewhere, as when
-/// several processes share the checking of an export (each declaration is
-/// fully checked by one of them, in an environment with the same constants).
-/// Only axioms, definitions, theorems and opaques are trusted: they are added
+/// Adds a declaration without checking its type and value, which may be
+/// checked later with `check` (as by `nael -j`, in other processes). Only axioms, definitions, theorems and opaques are trusted: they are added
 /// exactly as `add` would add them. Inductives (whose constants are generated)
 /// and quotients are cheap to check and always go through `add`.
 pub fn Env::add_trusted(self : Env, d : Decl) -> Unit raise KernelError {
@@ -254,7 +320,8 @@ pub fn Env::add_trusted(self : Env, d : Decl) -> Unit raise KernelError {
       self.check_fresh(c.name) catch {
         KernelError(msg) => raise KernelError("\{c.name}: \{msg}")
       }
-      self.consts[c.name] = c
+      self.consts[c.name] = { info: c, pos: self.count, }
+      self.count += 1
     }
   }
 }
@@ -279,7 +346,7 @@ fn Env::add_decl(self : Env, d : Decl) -> Unit raise KernelError {
 
 ///|
 fn Env::check_fresh(self : Env, n : String) -> Unit raise KernelError {
-  if self.consts.contains(n) {
+  if self.get(n) is Some(_) {
     fail("\{n} has already been declared")
   }
 }
