@@ -292,7 +292,7 @@ fn TypeChecker::reduce_nat(
 ) -> Expr? raise KernelError {
   guard e.head().node is Const(n, []) &&
     n.has_prefix("Nat.") &&
-    self.env.consts.contains("Nat") else {
+    self.env.get("Nat") is Some(_) else {
     return None
   }
   match e.app_args().1 {
