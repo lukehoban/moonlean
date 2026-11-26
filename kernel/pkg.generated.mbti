@@ -9,11 +9,17 @@ import {
 // Values
 pub fn app(Expr, Expr) -> Expr
 
+pub fn begin_scratch() -> Unit
+
 pub fn bvar(Int32) -> Expr
 
 pub fn cnst(String, Array[Level]) -> Expr
 
 pub let default_max_depth : Int32
+
+pub fn end_scratch(Array[Expr]) -> Unit
+
+pub fn is_permanent(Expr) -> Bool
 
 pub fn lam(String, Expr, Expr, BinderInfo) -> Expr
 
@@ -47,6 +53,7 @@ pub(all) enum ConstKind {
   Axiom
   Defn(Expr, Hints)
   Thm(Expr)
+  ThmDropped
   Opaque(Expr)
   Induct(InductVal)
   Ctor(CtorVal)
@@ -86,10 +93,12 @@ pub struct Env {
   mut count : Int32
   mut pos : Int32
   mut limit : Int32
+  mut theorem_value : ((String) -> Expr)?
 }
 pub fn Env::add(Self, Decl) -> Unit raise KernelError
 pub fn Env::add_trusted(Self, Decl) -> Unit raise KernelError
 pub fn Env::check(Self, Decl, Int32) -> Unit raise KernelError
+pub fn Env::drop_theorem_values(Self, (String) -> Expr) -> Unit
 pub fn Env::get(Self, String) -> ConstantInfo?
 pub fn Env::new(max_depth? : Int32) -> Self
 pub fn Env::next_pos(Self) -> Int32

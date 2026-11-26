@@ -74,7 +74,7 @@ Larger targets are checked together with all their `Init` dependencies:
 | [`AbbrevArgs.lean`](tests/lean/AbbrevArgs.lean): `(mk 1000000000).a = (mk 3600000000000).a := rfl`, where `mk k` has a field `fun m => m - k` | [`abbrevargs.ndjson`](tests/lean/abbrevargs.ndjson) (30 decls) | lazy delta reduction compares arguments only for regular definitions, not abbreviations such as projections (#11) |
 
 🏔️ **All of `Init`** (Lean 4.36.0): `lean4export Init` produces 58,547 declarations (347 MB NDJSON;
-not checked in), and nael checks all of them in ~25 s (1.2 GB peak memory) on an Apple M-series
+not checked in), and nael checks all of them in ~30 s (0.5 GB peak memory) on an Apple M-series
 laptop, or ~8 s with `-j 8` (about 1 GB in total: the workers share the parent's memory):
 
 ```sh
@@ -137,6 +137,14 @@ The `*_wbtest.mbt` files test kernel internals.
   hands on each declaration as soon as its line is read; `nael` checks it right away and drops
   it. Neither the input nor the declarations are held in memory, so exports of any size (over
   2 GiB, e.g. all of Mathlib) can be checked.
+- **Dropping proofs** 🗑️: most of an export is theorem values, which nothing needs once they are
+  checked (Lean's kernel may unfold a theorem, but rarely does). `nael` parses with
+  `Parser::new(drop_proofs=true)`: compound expressions are only recorded, as their kind and the
+  ids of their parts (12 bytes per id), and a declaration's terms are built when its line is read,
+  in a scratch generation. The environment keeps theorems without their values
+  (`Env::drop_theorem_values`), so a value's terms are freed after checking, and those that are
+  still needed (types, definitions) are kept by id. A dropped value, or a dropped term a later
+  line refers to, is built again from the records when needed.
 - **Locally nameless** 📛: binders are opened with free variables. Runs of binders are
   opened and closed with one substitution (`instantiate_rev` / `abstract_fvars`) rather
   than one per binder.

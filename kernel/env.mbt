@@ -30,6 +30,8 @@ pub(all) enum ConstKind {
   Axiom
   Defn(Expr, Hints)
   Thm(Expr)
+  // A checked theorem whose value was dropped (see `Env::drop_theorem_values`)
+  ThmDropped
   Opaque(Expr)
   Induct(InductVal)
   Ctor(CtorVal)
@@ -112,7 +114,7 @@ fn ConstantInfo::value(self : ConstantInfo) -> Expr? {
 ///|
 /// Whether delta reduction may unfold this constant.
 fn ConstantInfo::unfoldable(self : ConstantInfo) -> Bool {
-  self.kind is (Defn(_, _) | Thm(_))
+  self.kind is (Defn(_, _) | Thm(_) | ThmDropped)
 }
 
 ///|
@@ -135,6 +137,8 @@ pub struct Env {
   mut count : Int32 // declarations added so far
   mut pos : Int32 // the number of the declaration being added or checked
   mut limit : Int32 // constants of declarations numbered limit or later are hidden
+  // Gets back the value of a theorem dropped after checking, if set.
+  mut theorem_value : ((String) -> Expr)?
 }
 
 ///|
@@ -161,6 +165,28 @@ pub fn Env::new(max_depth~ : Int32 = default_max_depth) -> Env {
     count: 0,
     pos: 0,
     limit: 2147483647,
+    theorem_value: None,
+  }
+}
+
+///|
+/// Makes the environment keep only the types of theorems: once a theorem has
+/// been checked, its value (the proof, usually most of an export) is dropped.
+/// Nothing else refers to it, but the kernel may still unfold a theorem, as
+/// Lean's does; value(name) must then build it again (the export parser can,
+/// see `@export.Parser::new`).
+pub fn Env::drop_theorem_values(self : Env, value : (String) -> Expr) -> Unit {
+  self.theorem_value = Some(value)
+}
+
+///|
+/// c as stored in the environment: without its value if it is a theorem and
+/// theorem values are dropped.
+fn Env::stored(self : Env, c : ConstantInfo) -> ConstantInfo {
+  if c.kind is Thm(_) && self.theorem_value is Some(_) {
+    { ..c, kind: ThmDropped, }
+  } else {
+    c
   }
 }
 
@@ -174,7 +200,7 @@ pub fn Env::get(self : Env, n : String) -> ConstantInfo? {
 
 ///|
 fn Env::set_const(self : Env, c : ConstantInfo) -> Unit {
-  self.consts[c.name] = { info: c, pos: self.pos, }
+  self.consts[c.name] = { info: self.stored(c), pos: self.pos, }
   self.added.push(c.name)
 }
 
@@ -236,7 +262,11 @@ fn Env::instantiate(
     return r
   }
   guard c.node is Const(_, levels) else { abort("instantiate: not a Const") }
-  let e = if value { info.value().unwrap() } else { info.ty }
+  let e = match (value, info.kind, self.theorem_value) {
+    (false, _, _) => info.ty
+    (true, ThmDropped, Some(f)) => f(info.name)
+    (true, _, _) => info.value().unwrap()
+  }
   let r = instantiate_lparams(e, info.level_params, levels)
   self.inst_cache[(c, value)] = r
   r
@@ -287,9 +317,20 @@ pub fn Env::check(self : Env, d : Decl, pos : Int32) -> Unit raise KernelError {
 
 ///|
 fn Env::run(self : Env, d : Decl) -> Unit raise KernelError {
+  self.in_scratch(d, () => self.add_decl(d))
+}
+
+///|
+/// Runs add (which adds d's constants) in a scratch generation, keeping the
+/// terms of the constants it added.
+fn Env::in_scratch(
+  self : Env,
+  d : Decl,
+  add : () -> Unit raise KernelError,
+) -> Unit raise KernelError {
   begin_scratch()
   let error = try {
-    self.add_decl(d)
+    add()
     None
   } catch {
     KernelError(msg) => Some(msg)
