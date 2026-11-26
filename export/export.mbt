@@ -196,6 +196,8 @@ fn Parser::unsupported(
 
 ///|
 /// Starts building a declaration's terms (see `Parser::new`).
+/// Only a theorem's value is built in a scratch generation: the other terms
+/// of a declaration are kept by the environment anyway.
 fn Parser::begin_decl(self : Parser) -> Unit {
   if self.exprs.drop_proofs && !self.in_decl {
     self.in_decl = true
@@ -208,6 +210,8 @@ fn Parser::end_decl(self : Parser) -> Unit {
   if self.in_decl {
     self.in_decl = false
     @kernel.end_scratch([])
+  }
+  if self.exprs.drop_proofs {
     self.exprs.settle()
   }
 }
@@ -480,7 +484,6 @@ fn Parser::parse_decl(
   k : String,
   c : Json,
 ) -> @kernel.Decl raise ExportError {
-  self.begin_decl()
   match k {
     "axiom" => Single(self.constant(c, Axiom))
     "def" =>
@@ -492,7 +495,9 @@ fn Parser::parse_decl(
       )
     "thm" => {
       let value = self.expr_id(at(c, "value"))
-      let thm = self.constant(c, Thm(self.exprs.get(value, self.names)))
+      let thm = self.constant(c, Axiom)
+      self.begin_decl()
+      let thm = { ..thm, kind: Thm(self.exprs.get(value, self.names)), }
       if self.exprs.drop_proofs {
         self.theorems[thm.name] = value
       }

@@ -159,7 +159,7 @@ fn InternTable::find_app(
 
 ///|
 fn InternTable::insert(self : InternTable, e : Expr) -> Unit {
-  if (self.size + 1) * 2 > self.slots.length() {
+  if (self.size + 1) * 4 > self.slots.length() * 3 {
     let old = self.slots
     self.hashes = FixedArray::make(old.length() * 2, 0)
     self.slots = FixedArray::make(old.length() * 2, None)
