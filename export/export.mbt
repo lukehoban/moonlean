@@ -11,6 +11,15 @@ fn[T] fail(msg : String) -> T raise ExportError {
 }
 
 ///|
+/// A declaration that nael does not support, such as an unsafe one.
+pub(all) struct Unsupported {
+  line : Int32
+  name : String
+  constants : Array[String] // the constants it would have added
+  reason : String
+}
+
+///|
 /// An incremental parser: the name, level and expression tables, indexed by
 /// the ids in the file. Feed it the export in chunks of any size; each
 /// declaration is handed on as soon as its line is complete, so neither the
@@ -22,10 +31,15 @@ pub struct Parser {
   priv tokens : Tokens // for fast_line
   priv carry : Buffer // an unfinished line from the previous chunk
   priv mut line_no : Int32
+  priv on_unsupported : ((Unsupported) -> Unit)?
+  priv mut unsafe_const : String? // an unsafe constant on the current line
 }
 
 ///|
-pub fn Parser::new() -> Parser {
+/// A new parser. An unsupported declaration (an unsafe one, or one of an
+/// unknown kind) is an error, unless on_unsupported is given: then it is
+/// skipped and passed to on_unsupported, and parsing continues.
+pub fn Parser::new(on_unsupported? : (Unsupported) -> Unit) -> Parser {
   {
     names: [Some("")],
     levels: [Some(Zero)],
@@ -33,6 +47,8 @@ pub fn Parser::new() -> Parser {
     tokens: Tokens::new(),
     carry: Buffer(),
     line_no: 0,
+    on_unsupported,
+    unsafe_const: None,
   }
 }
 
@@ -121,12 +137,36 @@ fn Parser::line(
   let line = @utf8.decode(d[s:e]) catch {
     _ => fail("line \{n}: invalid UTF-8")
   }
+  self.unsafe_const = None
   let decl = self.parse_line(@json.parse(line, preserve_number_repr=true)) catch {
     ExportError(msg) => fail("line \{n}: \{msg}")
     e => fail("line \{n}: \{e}")
   }
   if decl is Some(d) {
-    on_decl(d)
+    if self.unsafe_const is Some(c) {
+      self.unsupported({
+        line: n,
+        name: d.name(),
+        constants: d.constants(),
+        reason: "\{c} is unsafe: unsafe declarations are not supported",
+      }) catch {
+        ExportError(msg) => fail("line \{n}: \{msg}")
+      }
+    } else {
+      on_decl(d)
+    }
+  }
+}
+
+///|
+/// Skips an unsupported declaration, or fails if that is not allowed.
+fn Parser::unsupported(
+  self : Parser,
+  u : Unsupported,
+) -> Unit raise ExportError {
+  match self.on_unsupported {
+    Some(f) => f(u)
+    None => fail(u.reason)
   }
 }
 
@@ -157,8 +197,16 @@ fn Parser::parse_line(
           ver.has_prefix("3.") else {
           fail("unsupported export format version")
         }
-      } else {
+      } else if decl_kinds.contains(k) {
         return Some(self.parse_decl(k, v))
+      } else {
+        let name = self.name(at(v, "name")) catch { _ => "?" }
+        self.unsupported({
+          line: self.line_no,
+          name,
+          constants: [name],
+          reason: "unknown declaration kind \{k}",
+        })
       }
   }
   None
@@ -346,6 +394,11 @@ fn Parser::hints(j : Json) -> @kernel.Hints raise ExportError {
 }
 
 ///|
+let decl_kinds : Array[String] = [
+  "axiom", "def", "thm", "opaque", "quot", "inductive",
+]
+
+///|
 fn Parser::parse_decl(
   self : Parser,
   k : String,
@@ -391,8 +444,9 @@ fn Parser::constant(
 ) -> @kernel.ConstantInfo raise ExportError {
   let name = self.name(at(c, "name"))
   if c is Object(m) &&
-    (m.get("isUnsafe") is Some(True) || m.get("safety") is Some("unsafe")) {
-    fail("\{name}: unsafe declarations are not supported")
+    (m.get("isUnsafe") is Some(True) || m.get("safety") is Some("unsafe")) &&
+    self.unsafe_const is None {
+    self.unsafe_const = Some(name)
   }
   let lps = at(c, "levelParams")
   let t = at(c, "type")

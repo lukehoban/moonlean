@@ -11,6 +11,7 @@ priv struct TypeChecker {
   whnf_core_cache : @hashmap.HashMap[Expr, Expr]
   whnf_cache : @hashmap.HashMap[Expr, Expr]
   eqv_cache : @hashmap.HashMap[(Expr, Expr), Bool] // IsDefEq results, successes and failures
+  mut depth : Int32 // nested infer/whnf/is_def_eq calls (see enter)
 }
 
 ///|
@@ -23,7 +24,21 @@ fn TypeChecker::new(env : Env, level_params : Array[String]) -> TypeChecker {
     whnf_core_cache: @hashmap.HashMap([]),
     whnf_cache: @hashmap.HashMap([]),
     eqv_cache: @hashmap.HashMap([]),
+    depth: 0,
   }
+}
+
+///|
+/// Enters one more nested infer/whnf/is_def_eq call; the caller leaves it
+/// with `defer { self.depth -= 1 }`. These calls recurse on the stack, so
+/// without a limit a term that needs very deep recursion would overflow it
+/// and crash the whole process. Past env.max_depth, only the declaration
+/// being checked fails.
+fn TypeChecker::enter(self : TypeChecker) -> Unit raise KernelError {
+  if self.depth >= self.env.max_depth {
+    fail("deep recursion (more than \{self.env.max_depth} nested calls)")
+  }
+  self.depth += 1
 }
 
 ///|
@@ -50,6 +65,10 @@ fn TypeChecker::infer_core(
   let cache = if only { self.infer_only_cache } else { self.infer_cache }
   if cache.get(e) is Some(t) {
     return t
+  }
+  self.enter()
+  defer {
+    self.depth -= 1
   }
   let t = match e.node {
     BVar(i) => fail("unexpected bound variable #\{i}")

@@ -18,7 +18,8 @@ moon build --target native --release
 _build/native/release/build/cmd/nael/nael.exe -v tests/lean/basic.ndjson
 ```
 
-`-v` prints each declaration as it is checked; `-k` reports failing declarations and keeps going.
+`-v` prints each declaration's name to stderr before checking it, and `✓ name` once it passes;
+`-k` reports failing declarations and keeps going.
 With `-k`, a declaration that fails only because it uses a constant of an earlier failed
 declaration is a *cascade*: only the root causes are reported as errors (cascades are listed with
 `-v`), and the run ends with the root causes and how many cascades each caused:
@@ -27,6 +28,10 @@ declaration is a *cascade*: only the root causes are reported as errors (cascade
 root cause: Nat (244 cascades)
 checked 168 declarations, 245 failed (1 root cause, 244 cascades)
 ```
+
+Unsafe declarations, and declarations of an unknown kind, are not supported: without `-k` they
+stop the run with a parse error; with `-k` each is reported as `skipped (unsupported)` and counted
+like a root cause, its dependents fail as its cascades, and the exit status is 1.
 
 Terms in error messages are cut off with `…` after 2,000 characters; in a type mismatch, both
 sides are shown from shortly before where they first differ.
@@ -120,6 +125,12 @@ The `*_wbtest.mbt` files test kernel internals.
   environment instead of to all the work done checking it.
 - **Parsing** 📄: the export is read as bytes. Name, level and expression lines (nearly all
   of them) are tokenized into reused buffers; other lines go through `@json.parse`.
+- **Recursion limit** 🪜: `whnf`, `is_def_eq` and type inference count their nesting, and a
+  declaration that nests more than `Env`'s `max_depth` fails with `deep recursion` (reported
+  like any other failure under `-k`) instead of overflowing the stack. Init and Std nest at most
+  about 6,200 deep. The native `nael` checks on a thread with a 1 GiB stack and a limit of
+  200,000; elsewhere the default limit (10,000 native, 400 wasm-gc, 200 JS) fits the default
+  stack of an optimized build.
 - **Streaming** 🌊: `@export.Parser` is fed the export in chunks (16 MB in the native build) and
   hands on each declaration as soon as its line is read; `nael` checks it right away and drops
   it. Neither the input nor the declarations are held in memory, so exports of any size (over

@@ -5,3 +5,11 @@ import {
 }
 
 warnings = "-implicit_impl_as_method"
+
+options(
+  targets: {
+    "depth_native.mbt": [ "native", "llvm" ],
+    "depth_js.mbt": [ "js" ],
+    "depth_wasm.mbt": [ "or", "wasm", "wasm-gc" ],
+  },
+)

@@ -935,3 +935,87 @@ test "projection to partial Quot.lift" {
   let env = load_env(file="quotproj.ndjson")
   assert_true(env.get("quotProj") is Some(_))
 }
+
+///|
+/// f (f (... (f P))) with n applications of f.
+fn nest_f(n : Int32, e : @kernel.Expr) -> @kernel.Expr {
+  let f = @kernel.cnst("f", [])
+  for i = 0, e = e; i < n; i = i + 1, e = @kernel.app(f, e) {
+
+  } nobreak {
+    e
+  }
+}
+
+///|
+test "deep terms fail with an error, not a stack overflow" {
+  let prop = @kernel.sort(Zero)
+  let ax = (name, ty) => {
+    @kernel.Decl::Single({ name, level_params: [], ty, kind: Axiom, })
+  }
+  // A small limit, so that the test does not depend on the stack size: an
+  // unoptimized build uses much more stack per level than the release build
+  // that the default limit is chosen for.
+  let n = 1000
+  let p = @kernel.cnst("P", [])
+  let env = @kernel.Env::new(max_depth=100)
+  env.add(ax("P", prop))
+  env.add(ax("f", pi("x", prop, prop)))
+  env.add(
+    Single({ name: "Q", level_params: [], ty: prop, kind: Defn(p, Abbrev), }),
+  )
+  let deep = add_error(env, ax("a", nest_f(n, p)))
+  assert_true(deep.has_prefix("a: deep recursion"), msg=deep)
+  // The environment is still usable after the failure, and a shallower term,
+  // whose check unfolds Q, is fine.
+  env.add(ax("b", nest_f(10, p)))
+  let q = @kernel.cnst("Q", [])
+  assert_eq(add_error(env, thm("t", nest_f(10, q), @kernel.cnst("b", []))), "")
+}
+
+///|
+test "unsupported declarations are skipped only on request" {
+  // An unsafe axiom P, a definition Q using it, an axiom R and a declaration
+  // of an unknown kind.
+  let input =
+    #|{"in":1,"str":{"pre":0,"str":"P"}}
+    #|{"in":2,"str":{"pre":0,"str":"Q"}}
+    #|{"in":3,"str":{"pre":0,"str":"R"}}
+    #|{"in":4,"str":{"pre":0,"str":"S"}}
+    #|{"ie":0,"sort":0}
+    #|{"ie":1,"const":{"name":1,"us":[]}}
+    #|{"axiom":{"isUnsafe":true,"levelParams":[],"name":1,"type":0}}
+    #|{"def":{"all":[2],"hints":{"regular":1},"levelParams":[],"name":2,"safety":"safe","type":0,"value":1}}
+    #|{"axiom":{"isUnsafe":false,"levelParams":[],"name":3,"type":0}}
+    #|{"frob":{"name":4}}
+    #|{"def":{"all":[4],"hints":"opaque","levelParams":[],"name":4,"safety":"unsafe","type":0,"value":0}}
+  let msg = try {
+    @export.parse(input) |> ignore
+    ""
+  } catch {
+    @export.ExportError(msg) => msg
+  }
+  assert_eq(msg, "line 7: P is unsafe: unsafe declarations are not supported")
+  let msg = try {
+    @export.parse(
+      input.replace(old="\"isUnsafe\":true", new="\"isUnsafe\":false"),
+    )
+    |> ignore
+    ""
+  } catch {
+    @export.ExportError(msg) => msg
+  }
+  assert_eq(msg, "line 10: unknown declaration kind frob")
+  let skipped = []
+  let p = @export.Parser::new(on_unsupported=u => {
+    skipped.push("\{u.line} \{u.name} \{u.constants.join(",")}: \{u.reason}")
+  })
+  let decls = []
+  p.feed(@utf8.encode(input), d => decls.push(d.name()))
+  p.finish(d => decls.push(d.name()))
+  assert_eq(decls, ["Q", "R"])
+  assert_eq(skipped, [
+    "7 P P: P is unsafe: unsafe declarations are not supported", "10 S S: unknown declaration kind frob",
+    "11 S S: S is unsafe: unsafe declarations are not supported",
+  ])
+}
