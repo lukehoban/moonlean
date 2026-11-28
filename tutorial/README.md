@@ -1,8 +1,8 @@
 # Lean, as the kernel sees it
 
-An interactive tutorial on the Lean 4 kernel, running nael in the browser. Each lesson
+An interactive tutorial on the Lean 4 kernel, running MoonLean in the browser. Each lesson
 explains part of what the kernel checks and has editors, exercises and quizzes. Code runs
-on nael, compiled to wasm-gc, with a JavaScript build as the fallback.
+on MoonLean, compiled to wasm-gc, with a JavaScript build as the fallback.
 
 | # | Lesson |
 | --- | --- |
@@ -42,7 +42,7 @@ proofs replaced by `sorry`, 355 MB uncompressed) from
 <https://math.mit.edu/~drew/shortgrh/>, and [`rh/extract.py`](rh/extract.py) cuts out
 `RiemannHypothesis`, the two statements the proof's last line uses, and everything they
 mention. Theorems in that closure are kept as axioms of the same type, with their names listed
-in the export's `meta.nael.trusted`, and `#print axioms` reports them separately. That
+in the export's `meta.moonlean.trusted`, and `#print axioms` reports them separately. That
 leaves 4,875 declarations (12 MB, 1.8 MB gzipped), which the page streams into their own
 environment and checks, in a second or two.
 
@@ -53,7 +53,7 @@ flowchart LR
   L[lessons.js] --> A[app.js]
   A -->|run / search / describe| P["playground (MoonBit)<br/>wasm-gc or JS"]
   T[tests/lean/*.ndjson] -->|load_export: prelude| P
-  P --> K[nael kernel]
+  P --> K[MoonLean kernel]
   S["Surface.lean"] -->|gen-surface.py runs lean| J[surface.json]
   J --> A
 ```

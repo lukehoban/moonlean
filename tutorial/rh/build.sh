@@ -8,7 +8,7 @@
 # This reads a 355 MB export. On a shared machine, run it as a heavy job.
 set -e
 cd "$(dirname "$0")"
-cache=${CACHE:-$HOME/.cache/nael}
+cache=${CACHE:-$HOME/.cache/moonlean}
 zst=$cache/challenge.ndjson.zst
 mkdir -p "$cache"
 if [ ! -f "$zst" ]; then

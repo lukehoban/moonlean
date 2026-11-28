@@ -16,10 +16,10 @@ const esc = s => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&g
 
 // ---------------------------------------------------------------- progress
 
-const store = JSON.parse(localStorage.getItem('nael-tutorial') || '{}');
+const store = JSON.parse(localStorage.getItem('moonlean-tutorial') || '{}');
 store.done ??= {};
 store.code ??= {};
-const save = () => localStorage.setItem('nael-tutorial', JSON.stringify(store));
+const save = () => localStorage.setItem('moonlean-tutorial', JSON.stringify(store));
 
 // ---------------------------------------------------------------- kernel
 
@@ -29,7 +29,7 @@ const status = $('#status');
 
 let backend = 'js';
 
-// nael compiled to wasm-gc. Strings cross the boundary as JS strings via the
+// MoonLean compiled to wasm-gc. Strings cross the boundary as JS strings via the
 // js-string builtins, so this needs a browser that supports them (Chrome 130+,
 // Firefox 134+); otherwise fall back to the JS build.
 async function loadWasm() {
@@ -67,8 +67,8 @@ async function boot() {
     total += r.checked;
     if (r.errors?.length) console.warn(f, r.errors);
   }
-  status.title = backend === 'wasm-gc' ? 'nael compiled to WebAssembly (wasm-gc)' : 'nael compiled to JavaScript';
-  status.textContent = `kernel ready (nael · ${backend}) · ${total} prelude declarations checked in ${Math.round(performance.now() - t0)} ms`;
+  status.title = backend === 'wasm-gc' ? 'MoonLean compiled to WebAssembly (wasm-gc)' : 'MoonLean compiled to JavaScript';
+  status.textContent = `kernel ready (MoonLean · ${backend}) · ${total} prelude declarations checked in ${Math.round(performance.now() - t0)} ms`;
   status.className = 'status ok';
   document.querySelectorAll('.run').forEach(b => (b.disabled = false));
 }
@@ -121,7 +121,7 @@ async function loadRH(progress) {
         const nl = head.indexOf('\n');
         if (nl < 0) continue;
         meta = JSON.parse(head.slice(0, nl)).meta;
-        pg.stream_begin((meta.nael?.trusted ?? []).join('\n'));
+        pg.stream_begin((meta.moonlean?.trusted ?? []).join('\n'));
         started = true;
         chunk = head;
       }
@@ -134,7 +134,7 @@ async function loadRH(progress) {
     if (r.error) throw new Error(r.error);
     if (r.errors.length) throw new Error(r.errors[0]);
     rh.loaded = true;
-    rh.info = { ...r, unproved: meta.nael?.trusted?.length ?? 0, bytes: got, ms: Math.round(performance.now() - t0) };
+    rh.info = { ...r, unproved: meta.moonlean?.trusted?.length ?? 0, bytes: got, ms: Math.round(performance.now() - t0) };
     return rh.info;
   } finally {
     pg.select('main');
@@ -363,7 +363,7 @@ function renderToc() {
   }
   const all = lessons.map(lessonProgress).reduce((a, b) => [a[0] + b[0], a[1] + b[1]], [0, 0]);
   toc.append(h('div', { class: 'total' }, `${all[0]} / ${all[1]} exercises & quizzes done`),
-    h('button', { class: 'ghost small', onclick: () => { if (confirm('Clear all progress and edits?')) { localStorage.removeItem('nael-tutorial'); location.reload(); } } }, 'reset progress'));
+    h('button', { class: 'ghost small', onclick: () => { if (confirm('Clear all progress and edits?')) { localStorage.removeItem('moonlean-tutorial'); location.reload(); } } }, 'reset progress'));
 }
 
 function currentLesson() {

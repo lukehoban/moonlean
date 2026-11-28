@@ -6,9 +6,9 @@
 The closure holds every declaration that the roots' types mention, and, for definitions,
 their values, transitively. Theorem values (proofs) are followed only with --proofs. Without
 it, a theorem is written as an axiom of the same type, and its name is listed in the meta
-line's "meta.nael.trusted", so tools can tell these apart from real axioms.
+line's "meta.moonlean.trusted", so tools can tell these apart from real axioms.
 
-Lines keep their order and ids, since nael's parser accepts sparse ids. The input is read
+Lines keep their order and ids, since MoonLean's parser accepts sparse ids. The input is read
 twice: once to index it, and once to write the closure.
 """
 import array, json, sys, tempfile, shutil
@@ -177,7 +177,7 @@ def main():
             keep_line = True
         elif line.startswith(b'{"meta"'):
             j = json.loads(line)
-            j["meta"]["nael"] = {"roots": roots, "trusted": trusted_names}
+            j["meta"]["moonlean"] = {"roots": roots, "trusted": trusted_names}
             line = (json.dumps(j, separators=(",", ":"), ensure_ascii=False) + "\n").encode()
             keep_line = True
         elif line.startswith(DECL_KINDS):

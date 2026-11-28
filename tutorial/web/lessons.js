@@ -99,7 +99,7 @@ time.</p>
 to <em>find</em> a proof, but it can't make a wrong proof pass, because the kernel re-checks
 the output. The kernel is small enough to be written several times over, independently:
 Lean’s own kernel in C++, <a href="https://github.com/ammkrn/nanoda_lib" target="_blank" rel="noopener">nanoda</a>
-in Rust, and <strong>nael</strong>, the MoonBit kernel that runs this tutorial and checks all of
+in Rust, and <strong>MoonLean</strong>, the MoonBit kernel that runs this tutorial and checks all of
 Mathlib.</p>
 
 <h3>So what does it take to trust the proof?</h3>
@@ -168,7 +168,7 @@ whose types and values are plain <strong>expressions</strong> in a tiny core
 language. The <strong>kernel</strong> re-checks every one of them. Only the kernel is
 trusted.</p>
 <p>This tutorial teaches that core language and the rules the kernel uses. Every
-editor below runs <strong>nael</strong>, a Lean 4 kernel written in MoonBit and
+editor below runs <strong>MoonLean</strong> (formerly nael), a Lean 4 kernel written in MoonBit and
 compiled to WebAssembly (wasm-gc), right in your browser. The environment starts with the
 real declarations exported from the files in <code>tests/lean</code> (parts of
 Lean’s <code>Init</code>: <code>Nat</code>, <code>Eq</code>, <code>And</code>,
@@ -246,7 +246,7 @@ whose body does not mention its variable, and in <code>(α : Type) → α → α
 the final <code>α</code> is <code>#1</code>, because the anonymous binder of the
 first arrow sits between it and <code>α</code>.</p>
 <p>Because names don’t matter, two terms that differ only in binder names are the
-<em>same</em> expression (nael hash-conses them to the same node). Compare the
+<em>same</em> expression (MoonLean hash-conses them to the same node). Compare the
 trees: the first two differ only in their binder names and have the same indices, while
 the third returns the other argument, so its body is <code>#0</code>.</p>` },
       { code: `#tree fun (x : Nat) (y : Nat) => x
@@ -342,7 +342,7 @@ Universes above <code>Prop</code> are predicative.</p>` },
       { html: `
 <h3>Level (in)equalities</h3>
 <p>The kernel compares levels <em>symbolically</em>: <code>l₁ ≤ l₂</code> must hold for
-<strong>every</strong> assignment of the parameters. nael decides this by case-splitting on
+<strong>every</strong> assignment of the parameters. MoonLean decides this by case-splitting on
 the parameters that make an <code>imax</code> vanish, then comparing normalised
 <code>max</code>-of-successors forms.</p>` },
       { code: `universe u v
@@ -820,8 +820,8 @@ declaration refers to them by number. This is the export of the very first theor
 <code>ie 5</code> is <code>fun (h : #0) => #0</code>, and <code>ie 4</code> is the type
 <code>(P : Prop) → (a : #0) → #1</code>. The elaborator’s hygienic name
 <code>a._@._internal._hyg.0</code> for the anonymous arrow binder is visible too
-(nael prints such names as <code>a✝</code>).</p>
-<p>When nael checks a file it replays these lines, rebuilding names, levels and
+(MoonLean prints such names as <code>a✝</code>).</p>
+<p>When MoonLean checks a file it replays these lines, rebuilding names, levels and
 expressions, and passes each declaration through the same checks you have been using
 here. You can paste your own export into the <strong>Load export</strong> box in
 the Explorer tab.</p>` },
@@ -864,7 +864,7 @@ the <strong>proofs of the theorems are left out</strong>. A statement can mentio
 a quotient, and a quotient needs proofs that its relation behaves), but by proof irrelevance
 (lesson 4) nothing can depend on <em>which</em> proof it is, so only its type is needed. These
 2,252 theorems are loaded as axioms, and <code>#print axioms</code> counts them separately.
-Native nael checks the full challenge export, proofs included, in 21 s.</p>` },
+Native MoonLean checks the full challenge export, proofs included, in 21 s.</p>` },
       { rh: true },
       { env: 'rh', code: `#check RiemannHypothesis
 #print RiemannHypothesis`,
@@ -956,7 +956,7 @@ proved are exactly those.</p>` },
       { html: `
 <p>That is the whole trusted core: the expression language, universes, <code>infer</code>,
 definitional equality, inductive types with their recursors, quotients, and three axioms.
-Everything else Lean does compiles down to it, including 300,000 lines about ζ. nael implements
+Everything else Lean does compiles down to it, including 300,000 lines about ζ. MoonLean implements
 those rules in about 4,000 lines of MoonBit and checks all of Mathlib with them. When someone
 says “Lean has verified the Riemann hypothesis”, you now know exactly what was checked, and
 what you are still trusting.</p>` },

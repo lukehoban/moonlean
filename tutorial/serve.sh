@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the playground (nael compiled to wasm-gc, with a JavaScript build as
+# Builds the playground (MoonLean compiled to wasm-gc, with a JavaScript build as
 # fallback for browsers without the js-string builtins) and serves the tutorial
 # at http://localhost:${PORT:-8123}/tutorial/web/ (from the repository root,
 # so the lessons can load the exports in tests/lean).

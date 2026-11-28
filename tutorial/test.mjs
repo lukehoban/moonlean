@@ -30,7 +30,7 @@ if (fs.existsSync(rhFile)) {
   const text = zlib.gunzipSync(fs.readFileSync(rhFile)).toString('utf8');
   const meta = JSON.parse(text.slice(0, text.indexOf('\n'))).meta;
   pg.select('rh');
-  pg.stream_begin((meta.nael?.trusted ?? []).join('\n'));
+  pg.stream_begin((meta.moonlean?.trusted ?? []).join('\n'));
   for (let i = 0; i < text.length; i += 1 << 20) {
     const err = pg.stream_feed(text.slice(i, i + (1 << 20)));
     if (err) throw new Error(`rh: ${err}`);
