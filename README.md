@@ -120,8 +120,9 @@ The `*_wbtest.mbt` files test kernel internals.
   table that is dropped when `Env::add` returns, except for the terms of the constants it
   added, which are promoted to the permanent table. Memory stays proportional to the
   environment instead of to all the work done checking it.
-- **Parsing** 📄: the export is read as bytes. Name, level and expression lines (nearly all
-  of them) are tokenized into reused buffers; other lines go through `@json.parse`.
+- **Parsing** 📄: the export is read as bytes, and each line is tokenized into reused flat
+  buffers ([`export/json.mbt`](export/json.mbt)) and read by token index, so parsing a line
+  allocates nothing beyond the terms it defines.
 - **Recursion limit** 🪜: `whnf`, `is_def_eq` and type inference count their nesting, and a
   declaration that nests more than `Env`'s `max_depth` fails with `deep recursion` (reported
   like any other failure under `-k`) instead of overflowing the stack. Init and Std nest at most
