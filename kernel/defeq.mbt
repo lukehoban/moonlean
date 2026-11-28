@@ -337,23 +337,6 @@ fn TypeChecker::try_str_lit_expansion(
 }
 
 ///|
-fn TypeChecker::is_def_eq_args(
-  self : TypeChecker,
-  as_ : Array[Expr],
-  bs : Array[Expr],
-) -> Bool raise KernelError {
-  if as_.length() != bs.length() {
-    return false
-  }
-  for i, a in as_ {
-    if !self.is_def_eq(a, bs[i]) {
-      return false
-    }
-  }
-  true
-}
-
-///|
 fn TypeChecker::is_def_eq_app(
   self : TypeChecker,
   t : Expr,
@@ -362,9 +345,15 @@ fn TypeChecker::is_def_eq_app(
   guard t.node is App(_, _) && s.node is App(_, _) else { return false }
   let (tf, targs) = t.app_args()
   let (sf, sargs) = s.app_args()
-  targs.length() == sargs.length() &&
-  self.is_def_eq(tf, sf) &&
-  self.is_def_eq_args(targs, sargs)
+  if targs.length() != sargs.length() || !self.is_def_eq(tf, sf) {
+    return false
+  }
+  for i, a in targs {
+    if !self.is_def_eq(a, sargs[i]) {
+      return false
+    }
+  }
+  true
 }
 
 ///|

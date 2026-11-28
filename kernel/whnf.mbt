@@ -111,15 +111,7 @@ fn TypeChecker::reduce_proj(
   } else {
     self.whnf(s)
   }
-  let s = match s {
-    { node: StrLit(lit), .. } => self.whnf(str_lit_to_ctor(lit))
-    s => s
-  }
-  let (c, args) = s.app_args()
-  guard c.node is Const(n, _) && self.env.get(n) is Some({ kind: Ctor(cv), .. }) else {
-    return None
-  }
-  args.get(cv.num_params + idx)
+  self.proj_field(s, idx)
 }
 
 ///|
