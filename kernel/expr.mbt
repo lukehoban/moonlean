@@ -92,7 +92,7 @@ fn node_hash(node : Node) -> Int32 {
       }
       h
     }
-    App(f, a) => app_hash(f, a)
+    App(f, a) => mix(mix(5, f.id_hash()), a.id_hash())
     Lam(ty=t, body=b, ..) => mix(mix(6, t.id_hash()), b.id_hash())
     Pi(ty=t, body=b, ..) => mix(mix(7, t.id_hash()), b.id_hash())
     Let(_, t, v, b) => mix(mix(mix(8, t.id_hash()), v.id_hash()), b.id_hash())
@@ -100,11 +100,6 @@ fn node_hash(node : Node) -> Int32 {
     StrLit(s) => mix(10, Hash::hash(s))
     Proj(n, i, s) => mix(mix(mix(11, Hash::hash(n)), i), s.id_hash())
   }
-}
-
-///|
-fn app_hash(f : Expr, a : Expr) -> Int32 {
-  mix(mix(5, f.id_hash()), a.id_hash())
 }
 
 ///|
@@ -136,25 +131,6 @@ fn InternTable::find(self : InternTable, node : Node, h : Int32) -> Expr? {
   let mut i = h & mask
   while self.slots[i] is Some(e) {
     if self.hashes[i] == h && e.node == node {
-      return Some(e)
-    }
-    i = (i + 1) & mask
-  }
-  None
-}
-
-///|
-/// `find(App(f, a))` without allocating the node.
-fn InternTable::find_app(
-  self : InternTable,
-  f : Expr,
-  a : Expr,
-  h : Int32,
-) -> Expr? {
-  let mask = self.slots.length() - 1
-  let mut i = h & mask
-  while self.slots[i] is Some(e) {
-    if self.hashes[i] == h && e.node is App(g, b) && g == f && b == a {
       return Some(e)
     }
     i = (i + 1) & mask
@@ -379,17 +355,7 @@ pub fn cnst(n : String, ls : Array[Level]) -> Expr {
 
 ///|
 pub fn app(f : Expr, a : Expr) -> Expr {
-  let h = app_hash(f, a)
-  // Permanent nodes only have permanent children.
-  if f.id <= scratch_base.val &&
-    a.id <= scratch_base.val &&
-    interned.find_app(f, a, h) is Some(e) {
-    return e
-  }
-  if scratch_active.val && scratch.val.find_app(f, a, h) is Some(e) {
-    return e
-  }
-  intern(new_expr(App(f, a), h))
+  mk(App(f, a))
 }
 
 ///|
