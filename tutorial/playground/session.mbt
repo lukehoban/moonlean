@@ -480,34 +480,6 @@ fn exec(p : Parser, cmd : Command, line : Int32, head : String) -> Json raise {
         )
       }
     }
-    GuardAlpha(a, b) =>
-      if a == b {
-        result("ok", line, head, "✓ the same term (up to binder names)")
-      } else {
-        raise Rejected(
-          "the terms differ:\n  \{print_expr(a, raw=true)}\n  \{print_expr(b, raw=true)}",
-        )
-      }
-    GuardProp(t, want) => {
-      e.infer_expr(lps, t) |> ignore
-      let r = e.is_prop_expr(lps, t)
-      if r == want {
-        result(
-          "ok",
-          line,
-          head,
-          if want {
-            "✓ \{show(t)} is a proposition"
-          } else {
-            "✓ \{show(t)} is not a proposition"
-          },
-        )
-      } else {
-        raise Rejected(
-          "\{show(t)} is \{if r { "" } else { "not " }}a proposition",
-        )
-      }
-    }
     LevelCmp(a, op, b) => {
       let r = if op == "≤" {
         @kernel.level_leq(a, b)

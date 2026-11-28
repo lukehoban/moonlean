@@ -107,3 +107,9 @@ pre.lean { color: #c0caf5; } pre.kernel { color: #a9d8b8; } pre.ndjson { color: 
 .load p { color: var(--dim); font-size: 13px; }
 .surface-list, .scratch { max-width: 1100px; padding: 0 24px 60px; width: 100%; margin: 0 auto; }
 .scratch { max-width: 920px; }
+.prose .lede { font-size: 16.5px; }
+.pipeline { display: flex; align-items: stretch; gap: 8px; margin: 14px 0; flex-wrap: wrap; }
+.pipeline > div { flex: 1; min-width: 140px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.pipeline > div small { display: block; color: var(--dim); font-size: 12px; margin-top: 2px; }
+.pipeline > div.trusted { border-color: #2f5f3c; }
+.pipeline > span { align-self: center; color: var(--dim); }

@@ -15,6 +15,147 @@
 
 export const lessons = [
   {
+    id: 'welcome',
+    title: 'Welcome · Lean and the Riemann hypothesis',
+    blocks: [
+      { html: `
+<p class="lede">In November 2026, Levent Alpöge released a proof of the <strong>Riemann
+hypothesis</strong>, written with Claude. It came with a formalisation in
+<strong>Lean</strong> of about 300,000 lines, which the Lean community is cleaning up in
+<a href="https://github.com/leanprover-community/riemann-hypothesis" target="_blank" rel="noopener">leanprover-community/riemann-hypothesis</a>.
+Nobody will read 300,000 lines of proof, yet a program can check every step, and
+mathematicians can trust its verdict. This course explains how, all the way down to the
+rules that program follows.</p>
+
+<h3>What is Lean?</h3>
+<p>Lean is a functional programming language that is also a <em>proof assistant</em>:
+you write definitions, theorem statements and proofs in it, and Lean checks the proofs.
+<a href="https://github.com/leanprover-community/mathlib4" target="_blank" rel="noopener">Mathlib</a>,
+its community library, formalises a large part of undergraduate and research mathematics:
+real and complex analysis, number theory, algebra and topology, in hundreds of thousands of
+theorems. The Riemann hypothesis is stated there, in
+<code>Mathlib/NumberTheory/LSeries/RiemannZeta.lean</code>:</p>
+<pre>def RiemannHypothesis : Prop :=
+  ∀ (s : ℂ) (_ : riemannZeta s = 0) (_ : ¬∃ n : ℕ, s = -2 * (n + 1)) (_ : s ≠ 1),
+    s.re = 1 / 2</pre>
+<p>For every complex number <code>s</code>, if ζ(s) = 0, <code>s</code> is not one of the
+trivial zeros −2, −4, …, and <code>s ≠ 1</code>, then the real part of <code>s</code> is ½. The
+formalisation ends with a single line:</p>
+<pre>theorem riemannHypothesis : RiemannHypothesis := New.zeta_zeros_on_line New.grh</pre>
+
+<h3>Proofs are programs, propositions are types</h3>
+<p>That line looks like a typed definition, because it is one. Lean rests on the
+<strong>Curry–Howard correspondence</strong>: a proposition is a <em>type</em>, and a proof
+of it is a <em>value</em> of that type. <code>RiemannHypothesis</code> is a type, and
+<code>New.zeta_zeros_on_line New.grh</code> is a (very large) term that claims to have that
+type. <strong>Checking the proof means type checking the term.</strong> The logic is built
+from the same few type formers as the programs:</p>
+<table class="tbl">
+<tr><th>Logic</th><th>Type</th><th>A proof is…</th></tr>
+<tr><td>P implies Q</td><td><code>P → Q</code></td><td>a function turning proofs of P into proofs of Q</td></tr>
+<tr><td>for all x : α, P x</td><td><code>(x : α) → P x</code></td><td>a function from each x to a proof about it</td></tr>
+<tr><td>P and Q</td><td><code>And P Q</code></td><td>a pair of proofs</td></tr>
+<tr><td>P or Q</td><td><code>Or P Q</code></td><td>a proof of one side, tagged with which side</td></tr>
+<tr><td>a equals b</td><td><code>Eq a b</code></td><td><code>Eq.refl</code>, once a and b compute to the same thing</td></tr>
+<tr><td>false</td><td><code>False</code></td><td>nothing: the type has no values</td></tr>
+</table>
+<p>Even the hypotheses in <code>RiemannHypothesis</code> are binders: <code>(_ : riemannZeta s = 0)</code>
+is an argument that receives a <em>proof</em> that ζ(s) = 0. Here are some small theorems,
+checked right here in your browser by a Lean kernel. Press <kbd>Run</kbd>:</p>` },
+      { code: `-- 2 + 2 = 4: both sides compute to the literal 4, so Eq.refl is a proof
+theorem two_plus_two : Eq.{1} Nat (Nat.add 2 2) 4 := Eq.refl.{1} Nat 4
+
+-- modus ponens: apply the function hpq to the proof hp
+theorem mp (p : Prop) (q : Prop) (hp : p) (hpq : p → q) : q := hpq hp
+
+-- swap a pair of proofs
+theorem and_swap (p : Prop) (q : Prop) (h : And p q) : And q p :=
+  And.intro q p (proj And 1 h) (proj And 0 h)
+#check and_swap`,
+        caption: 'Three theorems, written as terms' },
+      { html: `<p>A wrong proof is a type error. The kernel computes the type of the term and
+reports that it does not match the statement:</p>` },
+      { code: `#fails theorem bogus : Eq.{1} Nat (Nat.add 2 2) 5 := Eq.refl.{1} Nat 4
+#fails theorem wishful (p : Prop) (q : Prop) (hp : p) : q := hp` },
+
+      { html: `
+<h3>From what you write to what is checked</h3>
+<p>Nobody writes the proof of RH as raw terms. Mathematicians write <em>surface</em> Lean,
+with notation, implicit arguments, type classes and <em>tactics</em> (small programs that
+search for proofs, such as <code>simp</code>, <code>linarith</code> or <code>ring</code>). The
+<strong>elaborator</strong> turns all of it into fully explicit terms in a tiny core
+language. The <strong>kernel</strong> then type checks those terms, one declaration at a
+time.</p>
+<div class="pipeline">
+  <div><strong>Surface Lean</strong><small>notation, implicits, tactics</small></div>
+  <span>→</span>
+  <div><strong>Elaborator</strong><small>large, complex, untrusted</small></div>
+  <span>→</span>
+  <div><strong>Core terms</strong><small>exported as lean4export NDJSON</small></div>
+  <span>→</span>
+  <div class="trusted"><strong>Kernel</strong><small>small, trusted: ✓ or ✗</small></div>
+</div>
+<p>Only the kernel has to be right. A bug in a tactic or in the elaborator can make Lean fail
+to <em>find</em> a proof, but it can't make a wrong proof pass, because the kernel re-checks
+the output. The kernel is small enough to be written several times over, independently:
+Lean’s own kernel in C++, <a href="https://github.com/ammkrn/nanoda_lib" target="_blank" rel="noopener">nanoda</a>
+in Rust, and <strong>nael</strong>, the MoonBit kernel that runs this tutorial and checks all of
+Mathlib.</p>
+
+<h3>So what does it take to trust the proof?</h3>
+<p>The community’s checker, <em>Comparator</em>, accepts the RH formalisation only if:</p>
+<ol>
+<li>the theorems it proves are exactly the statements in a small, separately reviewed file,
+which imports nothing but Mathlib;</li>
+<li>the proof uses no axioms other than Lean’s standard three, <code>propext</code>,
+<code>Quot.sound</code> and <code>Classical.choice</code>;</li>
+<li>both Lean’s kernel and nanoda accept every declaration.</li>
+</ol>
+<p>That leaves three things to trust: the <strong>statement</strong> (do Mathlib’s
+<code>riemannZeta</code>, <code>ℂ</code> and <code>.re</code> mean what mathematicians mean?), the
+<strong>axioms</strong>, and the <strong>kernel’s rules</strong>. The 300,000 lines of proof
+in between need no human checking at all.</p>
+
+<h3>The road ahead</h3>
+<p>This course teaches the third of those: the rules the kernel uses. Each lesson is one part
+of what the kernel does while checking <code>riemannHypothesis</code>:</p>
+<table class="tbl">
+<tr><th>Lesson</th><th>What it adds</th></tr>
+<tr><td>0 · The kernel’s view</td><td>declarations, and the playground you’ll use</td></tr>
+<tr><td>1 · Expressions</td><td>the tiny core language every proof is written in</td></tr>
+<tr><td>2 · Universes</td><td><code>Prop</code>, <code>Type</code>, and why <code>RiemannHypothesis : Prop</code></td></tr>
+<tr><td>3 · Typing</td><td>how the kernel computes the type of a term</td></tr>
+<tr><td>4 · Definitional equality</td><td>when two types count as the same: computation inside type checking</td></tr>
+<tr><td>5 · Inductive types</td><td>ℕ, lists and structures (ℂ is one), with induction as recursors</td></tr>
+<tr><td>6 · Propositions as types</td><td>real proof terms, equality and rewriting, tactics turned into terms</td></tr>
+<tr><td>7 · Quotients and axioms</td><td>how ℝ gets built, and the three axioms</td></tr>
+<tr><td>8 · Elaboration</td><td>how surface Lean becomes what the kernel sees</td></tr>
+<tr><td>9 · Finale</td><td>putting it together: what checking the RH proof means, and how it could go wrong</td></tr>
+</table>
+<p>You’ll need some familiarity with programming and types. No prior Lean is assumed, and
+no advanced mathematics: the kernel doesn’t know what ζ is either.</p>` },
+      { quiz: {
+        q: 'When Lean “checks the proof of the Riemann hypothesis”, what does it actually do?',
+        options: [
+          'Tests <code>RiemannHypothesis</code> on many zeros of ζ',
+          'Runs an automated prover until it finds a proof',
+          'Checks that the term <code>New.zeta_zeros_on_line New.grh</code> has the type <code>RiemannHypothesis</code>',
+          'Asks a panel of mathematicians to sign off'],
+        answer: 2,
+        explain: 'Propositions are types and proofs are terms, so checking a proof is type checking. Tactics may have <em>found</em> parts of the term, but the kernel only checks the finished term.' } },
+      { quiz: {
+        q: 'A tactic used in the formalisation has a bug that makes it produce an ill-typed term. What happens?',
+        options: [
+          'A false theorem may be accepted',
+          'The kernel rejects that declaration, so the build fails',
+          'Nothing: tactics are trusted',
+          'Lean silently skips the declaration'],
+        answer: 1,
+        explain: 'Tactics are outside the trusted core. Whatever they produce is re-checked by the kernel, so a buggy tactic can cost you a proof, but can’t give you a false one.' } },
+    ],
+  },
+
+  {
     id: 'intro',
     title: '0 · The kernel’s view',
     blocks: [
@@ -48,6 +189,14 @@ expression tree), <code>#defeq a ≡ b</code>, <code>#level l₁ ≤ l₂</code>
 <code>def</code>, <code>abbrev</code>, <code>theorem</code>, <code>opaque</code>,
 <code>inductive</code>, <code>mutual … end</code>. Put <code>#fails</code> in front of any
 command to assert that the kernel rejects it.</p>
+<p>Exercises are checked with three assertions, which you can use anywhere:</p>
+<ul>
+<li><code>#guard e : T</code> infers the type of <code>e</code> and checks that it is
+definitionally equal to <code>T</code>;</li>
+<li><code>#guard_defeq a ≡ b</code> checks that <code>a</code> and <code>b</code> are
+definitionally equal (lesson 4);</li>
+<li><code>#guard_not_defeq a ≡ b</code> checks that they are not.</li>
+</ul>
 <p>Press <kbd>Run</kbd> (or <kbd>Ctrl/⌘ Enter</kbd>) to check the code:</p>` },
       { code: `#check Nat.succ 2
 #check Eq.refl.{1} Nat 0
@@ -97,10 +246,12 @@ whose body does not mention its variable, and in <code>(α : Type) → α → α
 the final <code>α</code> is <code>#1</code>, because the anonymous binder of the
 first arrow sits between it and <code>α</code>.</p>
 <p>Because names don’t matter, two terms that differ only in binder names are the
-<em>same</em> expression (nael hash-conses them to the same node).
-<code>#guard_alpha a ≡ b</code> checks that.</p>` },
-      { code: `#guard_alpha fun (x : Nat) (y : Nat) => x ≡ fun (a : Nat) (b : Nat) => #1
-#fails #guard_alpha fun (x : Nat) (y : Nat) => x ≡ fun (x : Nat) (y : Nat) => y` },
+<em>same</em> expression (nael hash-conses them to the same node). Compare the
+trees: the first two differ only in their binder names and have the same indices, while
+the third returns the other argument, so its body is <code>#0</code>.</p>` },
+      { code: `#tree fun (x : Nat) (y : Nat) => x
+#tree fun (a : Nat) (b : Nat) => a
+#tree fun (x : Nat) (y : Nat) => y` },
       { ex: {
         title: 'Write it with indices',
         prompt: 'Replace each <code>?</code> with a de Bruijn index so that <code>k</code> is the K combinator <code>fun a b => a</code> and <code>s</code> is <code>fun f g x => f x (g x)</code>.',
@@ -689,24 +840,30 @@ the Explorer tab.</p>` },
 
   {
     id: 'finale',
-    title: '9 · Finale: proving the Riemann hypothesis',
+    title: '9 · Finale: checking the Riemann hypothesis',
     blocks: [
       { html: `
-<p>You now know everything the kernel knows. Time to collect a Millennium Prize. We
-can’t even <em>state</em> the Riemann hypothesis in this playground (Mathlib’s
-statement needs the complex numbers and the zeta function, thousands of declarations
-deep), so we postulate the statement, and then a proof of it:</p>` },
+<p>Back to where we started. The proof of the Riemann hypothesis ends with</p>
+<pre>theorem riemannHypothesis : RiemannHypothesis := New.zeta_zeros_on_line New.grh</pre>
+<p>and you now know what the kernel does with it. It infers the type of
+<code>New.zeta_zeros_on_line New.grh</code> (lesson 3). It checks that this type is
+definitionally equal to <code>RiemannHypothesis</code>, unfolding definitions lazily (lesson 4).
+And it has already done the same for every one of the thousands of declarations that this one
+depends on, from <code>Nat</code> and <code>Quot</code> up through ℝ, ℂ and ζ.</p>
+<p>The development itself, and the part of Mathlib it needs, are far too large to load into a
+browser tab. Instead, let’s see why the other two checks Comparator makes matter. Here is a
+“proof” that checks perfectly well:</p>` },
       { code: `axiom RH : Prop
 axiom riemann : RH
 theorem riemann_hypothesis : RH := riemann` },
       { html: `
-<p>Accepted by the kernel! Unfortunately the kernel was right to accept it. An
-<code>axiom</code> is a constant with a type and no value; the only thing checked is
-that its type is a well-formed type. The theorem then has type <code>RH</code> because
-its value is a constant of type <code>RH</code>. The kernel checks that every step is
-valid, not that your assumptions are true.</p>
-<p>This is why <code>#print axioms</code> exists. It walks every constant that a
-declaration mentions, transitively, and lists the axioms it reaches:</p>` },
+<p>Accepted! And the kernel was right to accept it. An <code>axiom</code> is a constant with a
+type and no value, and the only thing the kernel checks is that its type is a well-formed type.
+The theorem then has type <code>RH</code>, because its value is a constant of type
+<code>RH</code>. The kernel checks that every step is valid, not that your assumptions are
+true.</p>
+<p>This is why <code>#print axioms</code> exists. It walks every constant that a declaration
+mentions, transitively, and lists the axioms it reaches:</p>` },
       { code: `axiom RH : Prop
 axiom riemann : RH
 theorem riemann_hypothesis : RH := riemann
@@ -714,12 +871,13 @@ theorem riemann_hypothesis : RH := riemann
 #print axioms funext
 #print axioms Nat.add` },
       { html: `
-<p>Real Mathlib theorems report some subset of <code>[propext, Classical.choice,
-Quot.sound]</code>. Anything else, including <code>sorryAx</code> (what
-<code>sorry</code> elaborates to), is a hole in the proof.</p>
-<p>One bad axiom is enough to prove everything, because <code>False</code> is an
-inductive type with no constructors. Its recursor has no minor premises, so it
-produces an inhabitant of any type from a proof of <code>False</code>.</p>` },
+<p>For the real <code>riemannHypothesis</code>, the answer must be a subset of
+<code>[propext, Classical.choice, Quot.sound]</code>: that is Comparator’s second check. Any other
+axiom, including <code>sorryAx</code> (what <code>sorry</code> elaborates to), is a hole in the
+proof.</p>
+<p>One bad axiom is enough to prove everything, because <code>False</code> is an inductive type
+with no constructors. Its recursor has no minor premises, so it produces an inhabitant of any
+type from a proof of <code>False</code>:</p>` },
       { code: `#check False.rec.{0}` },
       { ex: {
         title: 'Prove 0 = 1',
@@ -731,20 +889,25 @@ theorem zero_eq_one : Eq.{1} Nat 0 1 := ?`,
 theorem zero_eq_one : Eq.{1} Nat 0 1 :=
   False.rec.{0} (fun (h : False) => Eq.{1} Nat 0 1) oops
 #print axioms zero_eq_one`,
-        hint: 'The motive is <code>fun (h : False) => Eq.{1} Nat 0 1</code>; the major premise is <code>oops</code>. The motive lands in <code>Prop</code>, so the universe is <code>0</code>.' } },
-      { quiz: {
-        q: 'Someone posts a 40,000-line Lean file that proves the Riemann hypothesis, and nael accepts it. What do you check first?',
-        options: ['That nael ran without warnings', 'The output of <code>#print axioms</code> for the main theorem, and that its statement really means RH', 'That the proof has no tactics', 'Nothing: the kernel accepted it'],
-        answer: 1,
-        explain: 'The kernel guarantees that the theorem follows from the declarations before it. You still have to trust the axioms it depends on, and that the definitions in its statement (ζ, the critical strip…) mean what you think they mean.' } },
+        hint: 'The motive is <code>fun (h : False) => Eq.{1} Nat 0 1</code>, and the major premise is <code>oops</code>. The motive lands in <code>Prop</code>, so the universe is <code>0</code>.' } },
       { html: `
-<p>So, alas, the tutorial ends without a Millennium Prize. What you have instead is the
-whole trusted core: a small, checkable set of rules (the expression language,
-universes, <code>infer</code>, definitional equality, inductive types with their
-recursors, quotients and three axioms), and everything else Lean does compiles down to
-it. nael implements those rules in a few thousand lines of MoonBit and checks all of
-Mathlib with them. If somebody does prove RH in Lean one day, it will be checked by this
-kernel, and you’ll know what it is checking.</p>` },
+<p>The first check, that the statement is the right one, matters just as much. A proof of
+<code>RiemannHypothesis</code> where someone has quietly redefined <code>riemannZeta</code>
+proves nothing about ζ. That is why the formalisation’s statements live in a small file that
+imports only Mathlib and can be reviewed on its own, and why Comparator checks that the theorems
+proved are exactly those.</p>` },
+      { quiz: {
+        q: 'Someone posts a new 300,000-line Lean file that proves <code>RiemannHypothesis</code>, and the kernel accepts it. What else do you check?',
+        options: ['That the build ran without warnings', 'The output of <code>#print axioms</code>, and that <code>RiemannHypothesis</code> and the definitions it uses are Mathlib’s', 'That the proof doesn’t use tactics', 'Nothing: the kernel accepted it'],
+        answer: 1,
+        explain: 'The kernel guarantees that the theorem follows from the declarations before it. You still have to trust the axioms it depends on, and that the definitions in its statement (ζ, ℂ, <code>.re</code>) mean what you think they mean.' } },
+      { html: `
+<p>That is the whole trusted core: the expression language, universes, <code>infer</code>,
+definitional equality, inductive types with their recursors, quotients, and three axioms.
+Everything else Lean does compiles down to it, including 300,000 lines about ζ. nael implements
+those rules in about 4,000 lines of MoonBit and checks all of Mathlib with them. When someone
+says “Lean has verified the Riemann hypothesis”, you now know exactly what was checked, and
+what you are still trusting.</p>` },
     ],
   },
 ];

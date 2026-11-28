@@ -108,7 +108,6 @@ pub fn Env::drop_theorem_values(Self, (String) -> Expr) -> Unit
 pub fn Env::get(Self, String) -> ConstantInfo?
 pub fn Env::infer_expr(Self, Array[String], Expr) -> Expr raise KernelError
 pub fn Env::is_def_eq_expr(Self, Array[String], Expr, Expr) -> Bool raise KernelError
-pub fn Env::is_prop_expr(Self, Array[String], Expr) -> Bool raise KernelError
 pub fn Env::new(max_depth? : Int32) -> Self
 pub fn Env::remove_const(Self, String) -> Unit
 pub fn Env::whnf_core_expr(Self, Array[String], Expr) -> Expr raise KernelError

@@ -46,16 +46,6 @@ pub fn Env::is_def_eq_expr(
 }
 
 ///|
-/// Whether the type t is a proposition.
-pub fn Env::is_prop_expr(
-  self : Env,
-  level_params : Array[String],
-  t : Expr,
-) -> Bool raise KernelError {
-  TypeChecker::new(self, level_params).is_prop(t)
-}
-
-///|
 /// Checks and adds the (mutual) inductive types `types` with constructors
 /// `ctors`, generating their recursors instead of comparing them with ones
 /// claimed by an exporter. Returns the names of the constants added.

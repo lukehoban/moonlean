@@ -6,6 +6,7 @@ on nael, compiled to wasm-gc, with a JavaScript build as the fallback.
 
 | # | Lesson |
 | --- | --- |
+| – | Welcome: what Lean is, the 2026 Riemann hypothesis formalisation, proofs as types, and what you must trust |
 | 0 | The kernel's view: declarations, the trusted core, what lean4export emits |
 | 1 | Expressions: `bvar`/`fvar`/`const`/`app`/`lam`/`forallE`/`let`/`lit`/`proj`/`sort`, de Bruijn indices, instantiate/abstract |
 | 2 | Universes: `Sort u`, `Prop` vs `Type`, `max`/`imax`, universe polymorphism |
@@ -15,7 +16,7 @@ on nael, compiled to wasm-gc, with a JavaScript build as the fallback.
 | 6 | Propositions as types: `pp.all` proof terms, `Eq` and `Eq.rec`, tactics to terms |
 | 7 | Quotients and the three axioms |
 | 8 | From elaboration to the kernel: implicits, instances, `match_` auxiliaries, `brecOn`, NDJSON |
-| 9 | Finale: "proving" the Riemann hypothesis, and why `#print axioms` matters |
+| 9 | Finale: what checking `riemannHypothesis` means, and why `#print axioms` and the statement matter |
 
 ## Running
 
@@ -65,5 +66,5 @@ flowchart LR
 | `#defeq a ≡ b` | whether `a` and `b` are definitionally equal |
 | `#level l ≤ m` | whether a level inequality holds for every assignment |
 | `#print c`, `#print axioms c` | a constant's declaration; the axioms it depends on |
-| `#guard e : t`, `#guard_defeq a ≡ b`, … | assertions, used by the exercise checks |
+| `#guard e : t`, `#guard_defeq a ≡ b`, `#guard_not_defeq a ≡ b` | assertions, used by the exercise checks |
 | `#fails cmd` | expects `cmd` to be rejected, and shows the kernel's error |

@@ -22,8 +22,6 @@ priv enum Command {
   Tree(@kernel.Expr)
   Guard(@kernel.Expr, @kernel.Expr)
   GuardDefeq(@kernel.Expr, @kernel.Expr, Bool)
-  GuardAlpha(@kernel.Expr, @kernel.Expr)
-  GuardProp(@kernel.Expr, Bool)
   LevelCmp(@kernel.Level, String, @kernel.Level)
   Fails(Command)
 }
@@ -856,12 +854,6 @@ fn Parser::query(self : Parser, c : String) -> Command raise SyntaxError {
       let (a, b) = self.two()
       GuardDefeq(a, b, false)
     }
-    "#guard_alpha" => {
-      let (a, b) = self.two()
-      GuardAlpha(a, b)
-    }
-    "#guard_prop" => GuardProp(self.expr(), true)
-    "#guard_not_prop" => GuardProp(self.expr(), false)
     "#level" => {
       let a = self.level()
       let op = match self.peek() {
