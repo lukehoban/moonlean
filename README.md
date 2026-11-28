@@ -79,12 +79,21 @@ LEAN_PATH="$(lean --print-libdir)" lean4export Init > /tmp/init.ndjson
 moonlean /tmp/init.ndjson
 ```
 
+## 🎓 Tutorial
+
+[`tutorial/`](tutorial) is an interactive, browser-based tutorial on Lean as the kernel sees it
+(expressions, universes, typing, definitional equality, inductive types, proofs, quotients and
+elaboration), with exercises, quizzes and a live check of the Riemann Hypothesis proof running on
+MoonLean compiled to wasm-gc. Run `tutorial/serve.sh` and open
+<http://localhost:8123/tutorial/web/>.
+
 ## 🧱 Layout
 
 - [`kernel/`](kernel): levels, hash-consed expressions, type inference, whnf, defeq, inductives,
-  recursors, nested inductives and quotients.
+  recursors, nested inductives, quotients and interactive queries (`query.mbt`).
 - [`export/`](export): the streaming NDJSON tokenizer and parser.
 - [`cmd/moonlean`](cmd/moonlean): the command-line checker.
+- [`tutorial/`](tutorial): the interactive browser tutorial and wasm-gc playground.
 
 ## 🚧 Not supported
 

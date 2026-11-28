@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lean, as the kernel sees it · nael</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">λ <strong>Lean, as the kernel sees it</strong> <span class="sub">an interactive tutorial running the nael kernel in your browser</span></div>
+  <nav id="tabs">
+    <button data-tab="lessons" class="active">Lessons</button>
+    <button data-tab="explorer">Explorer</button>
+    <button data-tab="surface">Surface → Kernel</button>
+    <button data-tab="scratch">Scratchpad</button>
+  </nav>
+  <div id="status" class="status">loading kernel…</div>
+</header>
+<main>
+  <section id="lessons" class="tab active">
+    <aside id="toc"></aside>
+    <article id="lesson"></article>
+  </section>
+  <section id="explorer" class="tab">
+    <div class="explorer">
+      <div class="col">
+        <input id="search" placeholder="search constants (e.g. Nat.rec, Eq, brecOn)…" autocomplete="off">
+        <ul id="results"></ul>
+        <details class="load">
+          <summary>Load export…</summary>
+          <p>Paste lean4export NDJSON (or choose a file). Declarations are checked by the kernel and added to the environment for every editor.</p>
+          <input type="file" id="exportFile" accept=".ndjson,.json,.txt">
+          <textarea id="exportText" rows="6" spellcheck="false" placeholder='{"meta": …}'></textarea>
+          <button id="exportLoad">Check and load</button>
+          <pre id="exportOut"></pre>
+        </details>
+      </div>
+      <div class="col wide"><pre id="describe" class="describe">Select a constant.</pre></div>
+    </div>
+  </section>
+  <section id="surface" class="tab"><div id="surfaceList" class="surface-list"></div></section>
+  <section id="scratch" class="tab"><div id="scratchHost" class="scratch"></div></section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

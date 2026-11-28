@@ -42,6 +42,7 @@ fn Env::add_inductive(
   types : Array[ConstantInfo],
   ctors : Array[ConstantInfo],
   recs : Array[ConstantInfo],
+  claimed~ : Bool = true,
 ) -> Unit raise KernelError {
   let decl = mutual_decl_of(types, ctors)
   check_distinct(decl.lparams)
@@ -75,7 +76,9 @@ fn Env::add_inductive(
       }
       nested.check(decl, consts)
     }
-    self.check_claimed_inductive(types, ctors, recs, consts)
+    if claimed {
+      self.check_claimed_inductive(types, ctors, recs, consts)
+    }
   } catch {
     KernelError(msg) => {
       for n in added {

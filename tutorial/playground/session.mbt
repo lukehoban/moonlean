@@ -1,0 +1,670 @@
+// The playground's state and its entry points (exported to JavaScript, see
+// moon.pkg): a kernel environment holding the exports loaded as the
+// prelude, and `run`, which checks a program on top of it.
+
+///|
+/// Browsers' stacks hold a few hundred nested kernel calls.
+let env : Ref[@kernel.Env] = Ref(@kernel.Env::new(max_depth=360))
+
+///|
+/// Constants belonging to the prelude: `run` removes any constant not in it.
+let prelude_consts : Ref[Set[String]] = Ref(Set([]))
+
+///|
+fn restore_prelude(e : @kernel.Env) -> Unit {
+  let drop = []
+  for n, _ in e.consts {
+    if !prelude_consts.val.contains(n) {
+      drop.push(n)
+    }
+  }
+  for n in drop {
+    e.remove_const(n)
+  }
+}
+
+///|
+fn mark_prelude(e : @kernel.Env) -> Unit {
+  for n, _ in e.consts {
+    prelude_consts.val.add(n)
+  }
+}
+
+///|
+/// Replaces the environment by an empty one with the given recursion limit.
+pub fn reset(max_depth : Int32) -> Unit {
+  env.val = @kernel.Env::new(max_depth~)
+  prelude_consts.val = Set([])
+}
+
+///|
+/// Checks the declarations of an NDJSON export and adds them to the prelude,
+/// skipping those already there. Returns
+/// `{"checked": n, "skipped": n, "errors": [...]}`.
+pub fn load_export(text : String) -> String {
+  let e = env.val
+  restore_prelude(e)
+  let decls = @export.parse(text) catch {
+    @export.ExportError(msg) => return ({ "error": msg } : Json).stringify()
+  }
+  let mut checked = 0
+  let mut skipped = 0
+  let errors : Array[Json] = []
+  for d in decls {
+    if d.constants().iter().all(n => e.get(n) is Some(_)) {
+      skipped += 1
+      continue
+    }
+    e.add(d) catch {
+      @kernel.KernelError(msg) => {
+        errors.push(Json::string(msg))
+        continue
+      }
+    }
+    checked += 1
+  }
+  mark_prelude(e)
+  ({ "checked": checked, "skipped": skipped, "errors": errors } : Json).stringify()
+}
+
+///|
+/// The names of the constants containing q (case-insensitively), at most
+/// limit of them, shortest first.
+pub fn search(q : String, limit : Int32) -> String {
+  let q = q.to_lower()
+  let found = []
+  for n, _ in env.val.consts {
+    if n.to_lower().contains(q) && env.val.get(n) is Some(_) {
+      found.push(n)
+    }
+  }
+  found.sort_by((a, b) => {
+    let c = a.length().compare(b.length())
+    if c != 0 {
+      c
+    } else {
+      a.compare(b)
+    }
+  })
+  let r : Array[Json] = found[:@cmp.minimum(limit, found.length())]
+    .iter()
+    .map(n => Json::string(n))
+    .collect()
+  Json::array(r).stringify()
+}
+
+///|
+/// Describes a constant: its kind, type and value (as `#print` does).
+pub fn describe(name : String) -> String {
+  print_const(name).stringify()
+}
+
+///|
+priv suberror Rejected {
+  Rejected(String)
+}
+
+///|
+fn message(err : Error) -> String {
+  match err {
+    @kernel.KernelError(msg) | Rejected(msg) => msg
+    e => e.to_string()
+  }
+}
+
+///|
+fn result(
+  status : String,
+  line : Int32,
+  head : String,
+  out : String,
+  extra~ : Map[String, Json] = Map([]),
+) -> Json {
+  let m : Map[String, Json] = {
+    "status": Json::string(status),
+    "line": Json::number(line.to_double()),
+    "head": Json::string(head),
+    "out": Json::string(out),
+  }
+  for k, v in extra {
+    m[k] = v
+  }
+  Json::object(m)
+}
+
+///|
+fn kind_name(c : @kernel.ConstantInfo) -> String {
+  match c.kind {
+    Axiom => "axiom"
+    Defn(_, _) => "def"
+    Thm(_) | ThmDropped => "theorem"
+    Opaque(_) => "opaque"
+    Induct(_) => "inductive"
+    Ctor(_) => "constructor"
+    Rec(_) => "recursor"
+    Quot(_) => "quotient"
+  }
+}
+
+///|
+/// The axioms that constant n transitively depends on, as `#print axioms`
+/// reports them.
+fn axioms_of(n : String) -> Array[String] {
+  let seen : Set[String] = Set([])
+  let axs = []
+  let todo = [n]
+  while todo.pop() is Some(m) {
+    if seen.contains(m) {
+      continue
+    }
+    seen.add(m)
+    guard env.val.get(m) is Some(c) else { continue }
+    if c.kind is Axiom {
+      axs.push(m)
+    }
+    c.for_each_const(d => {
+      if !seen.contains(d) {
+        todo.push(d)
+      }
+    })
+  }
+  axs.sort()
+  axs
+}
+
+///|
+fn print_const(name : String) -> Json {
+  guard env.val.get(name) is Some(c) else {
+    return { "error": "unknown constant \{name}" }
+  }
+  let lps = if c.level_params.length() > 0 {
+    ".{\{c.level_params.join(", ")}}"
+  } else {
+    ""
+  }
+  let lines = []
+  lines.push("\{kind_name(c)} \{name}\{lps} : \{print_expr(c.ty)}")
+  match c.kind {
+    Defn(v, h) => {
+      let hint = match h {
+        Abbrev => "abbrev"
+        OpaqueHint => "opaque"
+        Regular(k) => "regular \{k}"
+      }
+      lines.push(":= \{print_expr(v, limit=20000)}")
+      lines.push("-- reducibility hint: \{hint}")
+    }
+    Thm(v) | Opaque(v) => lines.push(":= \{print_expr(v, limit=20000)}")
+    Induct(i) => {
+      lines.push(
+        "-- \{i.num_params} parameters, \{i.num_indices} indices; constructors: \{i.ctors.join(", ")}",
+      )
+      if i.all.length() > 1 {
+        lines.push("-- mutual with: \{i.all.join(", ")}")
+      }
+      let flags = []
+      if i.is_rec {
+        flags.push("recursive")
+      }
+      if i.is_reflexive {
+        flags.push("reflexive")
+      }
+      if i.num_nested > 0 {
+        flags.push("\{i.num_nested} nested occurrence(s)")
+      }
+      if flags.length() > 0 {
+        lines.push("-- " + flags.join(", "))
+      }
+    }
+    Ctor(cv) =>
+      lines.push(
+        "-- constructor \{cv.idx} of \{cv.induct}: \{cv.num_params} parameters, \{cv.num_fields} fields",
+      )
+    Rec(r) => {
+      lines.push(
+        "-- \{r.num_params} params, \{r.num_motives} motive(s), \{r.num_minors} minor premise(s), \{r.num_indices} indices\{if r.k { ", K-like" } else { "" }}",
+      )
+      for rule in r.rules {
+        lines.push(
+          "-- ι rule for \{rule.ctor} (\{rule.num_fields} fields):\n   \{print_expr(rule.rhs, limit=4000)}",
+        )
+      }
+    }
+    Quot(k) =>
+      lines.push(
+        "-- built in: " +
+        (match k {
+          QuotType => "the quotient type former"
+          QuotMk => "the constructor"
+          QuotLift => "the eliminator (reduces on Quot.mk)"
+          QuotInd => "the induction principle"
+        }),
+      )
+    Axiom | ThmDropped => ()
+  }
+  { "name": name, "kind": kind_name(c), "text": lines.join("\n") }
+}
+
+///|
+/// A Regular hint's height: one more than the highest definition used.
+fn height(v : @kernel.Expr) -> Int32 {
+  let seen : Map[Int64, Bool] = Map([])
+  let mut h = 0
+  fn go(e : @kernel.Expr) -> Unit {
+    if seen.contains(e.id) {
+      return
+    }
+    seen[e.id] = true
+    match e.node {
+      Const(n, _) =>
+        if env.val.get(n) is Some({ kind: Defn(_, Regular(k)), .. }) && k > h {
+          h = k
+        }
+      App(f, a) => {
+        go(f)
+        go(a)
+      }
+      Lam(ty~, body~, ..) | Pi(ty~, body~, ..) => {
+        go(ty)
+        go(body)
+      }
+      Let(_, t, x, b) => {
+        go(t)
+        go(x)
+        go(b)
+      }
+      Proj(_, _, x) => go(x)
+      _ => ()
+    }
+  }
+
+  go(v)
+  h + 1
+}
+
+///|
+fn count_pis(e : @kernel.Expr) -> Int32 {
+  let mut n = 0
+  let mut t = e
+  while t.node is Pi(body~, ..) {
+    n += 1
+    t = body
+  }
+  n
+}
+
+///|
+/// Runs a command; raises KernelError if the kernel rejects it.
+fn exec(p : Parser, cmd : Command, line : Int32, head : String) -> Json raise {
+  let e = env.val
+  let lps = p.universes
+  let show = (x : @kernel.Expr) => print_expr(x)
+  match cmd {
+    Universe(us) => result("ok", line, head, "universe \{us.join(" ")}")
+    Decl(kind, n, ls, ty, value) => {
+      let c : @kernel.ConstantInfo = {
+        name: n,
+        level_params: ls,
+        ty,
+        kind: match (kind, value) {
+          ("axiom", _) | (_, None) => Axiom
+          ("theorem", Some(v)) => Thm(v)
+          ("opaque", Some(v)) => Opaque(v)
+          ("abbrev", Some(v)) => Defn(v, Abbrev)
+          (_, Some(v)) => Defn(v, Regular(height(v)))
+        },
+      }
+      e.add(Single(c))
+      result("ok", line, head, "✓ \{kind} \{n} accepted by the kernel", extra={
+        "decl": print_const(n),
+      })
+    }
+    Inductive(ls, np, types, ctors) => {
+      let all = types.map(t => t.0)
+      let tinfos = []
+      let cinfos = []
+      for k, t in types {
+        let (tn, tty) = t
+        tinfos.push(
+          (
+            {
+              name: tn,
+              level_params: ls,
+              ty: tty,
+              kind: Induct({
+                num_params: np,
+                num_indices: count_pis(tty) - np,
+                all,
+                ctors: ctors[k].map(c => c.0),
+                num_nested: 0,
+                is_rec: false,
+                is_reflexive: false,
+              }),
+            } : @kernel.ConstantInfo),
+        )
+        for i, c in ctors[k] {
+          cinfos.push(
+            (
+              {
+                name: c.0,
+                level_params: ls,
+                ty: c.1,
+                kind: Ctor({
+                  induct: tn,
+                  idx: i,
+                  num_params: np,
+                  num_fields: count_pis(c.1) - np,
+                }),
+              } : @kernel.ConstantInfo),
+          )
+        }
+      }
+      let added = e.add_inductive_generated(tinfos, cinfos)
+      // Show the types first, then constructors, then recursors.
+      let order = (n : String) => {
+        match e.get(n) {
+          Some({ kind: Induct(_), .. }) => 0
+          Some({ kind: Ctor(_), .. }) => 1
+          _ => 2
+        }
+      }
+      added.sort_by((a, b) => {
+        let c = order(a).compare(order(b))
+        if c != 0 {
+          c
+        } else {
+          a.compare(b)
+        }
+      })
+      let decls : Array[Json] = added.map(print_const)
+      result(
+        "ok",
+        line,
+        head,
+        "✓ inductive \{all.join(", ")} accepted; the kernel generated: \{added.join(", ")}",
+        extra={ "decls": Json::array(decls) },
+      )
+    }
+    Check(x) => {
+      let t = tidy_sorts(e.infer_expr(lps, x))
+      result("ok", line, head, "\{show(x)}\n  : \{show(t)}")
+    }
+    Whnf(x) => result("ok", line, head, show(e.whnf_expr(lps, x)))
+    WhnfCore(x) => result("ok", line, head, show(e.whnf_core_expr(lps, x)))
+    Steps(x) => {
+      e.infer_expr(lps, x) |> ignore
+      let st = { env: e, lps, }
+      let steps = st.trace(x, 80)
+      let js : Array[Json] = [
+        { "rule": "start", "term": print_expr(x, limit=1500) },
+      ]
+      for s in steps {
+        js.push({ "rule": s.0, "term": print_expr(s.1, limit=1500) })
+      }
+      let last = if steps.length() > 0 {
+        steps[steps.length() - 1].1
+      } else {
+        x
+      }
+      result(
+        "ok",
+        line,
+        head,
+        "\{steps.length()} step(s) to weak head normal form: \{print_expr(last, limit=300)}",
+        extra={ "steps": Json::array(js) },
+      )
+    }
+    Defeq(a, b) => {
+      e.infer_expr(lps, a) |> ignore
+      e.infer_expr(lps, b) |> ignore
+      if e.is_def_eq_expr(lps, a, b) {
+        result("ok", line, head, "✓ definitionally equal")
+      } else {
+        result("info", line, head, "✗ not definitionally equal")
+      }
+    }
+    Print(n) => {
+      let j = print_const(n)
+      match j {
+        { "text": String(t), .. } => result("ok", line, head, t)
+        _ => raise Rejected("unknown constant \{n}")
+      }
+    }
+    PrintAxioms(n) => {
+      guard env.val.get(n) is Some(_) else {
+        raise Rejected("unknown constant \{n}")
+      }
+      let axs = axioms_of(n)
+      let out = if axs.is_empty() {
+        "'\{n}' does not depend on any axioms"
+      } else {
+        "'\{n}' depends on axioms: [\{axs.join(", ")}]"
+      }
+      result("ok", line, head, out)
+    }
+    Tree(x) =>
+      result("ok", line, head, print_expr(x, raw=true), extra={
+        "tree": expr_tree(x),
+      })
+    Guard(x, t) => {
+      let xt = e.infer_expr(lps, x)
+      e.infer_expr(lps, t) |> ignore
+      if e.is_def_eq_expr(lps, xt, t) {
+        result("ok", line, head, "✓ \{show(x)} : \{show(t)}")
+      } else {
+        raise Rejected("\{show(x)} has type\n  \{show(xt)}\nnot\n  \{show(t)}")
+      }
+    }
+    GuardDefeq(a, b, want) => {
+      e.infer_expr(lps, a) |> ignore
+      e.infer_expr(lps, b) |> ignore
+      let r = e.is_def_eq_expr(lps, a, b)
+      if r == want {
+        result(
+          "ok",
+          line,
+          head,
+          if want {
+            "✓ definitionally equal"
+          } else {
+            "✓ not definitionally equal"
+          },
+        )
+      } else {
+        raise Rejected(
+          if want {
+            "expected these to be definitionally equal:\n  \{show(a)}\n  \{show(b)}"
+          } else {
+            "expected these not to be definitionally equal"
+          },
+        )
+      }
+    }
+    GuardAlpha(a, b) =>
+      if a == b {
+        result("ok", line, head, "✓ the same term (up to binder names)")
+      } else {
+        raise Rejected(
+          "the terms differ:\n  \{print_expr(a, raw=true)}\n  \{print_expr(b, raw=true)}",
+        )
+      }
+    GuardProp(t, want) => {
+      e.infer_expr(lps, t) |> ignore
+      let r = e.is_prop_expr(lps, t)
+      if r == want {
+        result(
+          "ok",
+          line,
+          head,
+          if want {
+            "✓ \{show(t)} is a proposition"
+          } else {
+            "✓ \{show(t)} is not a proposition"
+          },
+        )
+      } else {
+        raise Rejected(
+          "\{show(t)} is \{if r { "" } else { "not " }}a proposition",
+        )
+      }
+    }
+    LevelCmp(a, op, b) => {
+      let r = if op == "≤" {
+        @kernel.level_leq(a, b)
+      } else {
+        @kernel.level_equiv(a, b)
+      }
+      result(
+        if r {
+          "ok"
+        } else {
+          "info"
+        },
+        line,
+        head,
+        "\{if r { "✓" } else { "✗" }} \{print_level(a)} \{op} \{print_level(b)} \{if r { "holds" } else { "does not hold" }} for every assignment of the universe parameters",
+      )
+    }
+    Fails(inner) => {
+      let r = exec(p, inner, line, head) catch {
+        err =>
+          return result(
+            "ok",
+            line,
+            head,
+            "✓ rejected, as expected:\n\{message(err)}",
+          )
+      }
+      if r is { "status": "info", "out": String(o), .. } {
+        return result("ok", line, head, "✓ fails, as expected:\n\{o}")
+      }
+      raise Rejected("expected the kernel to reject this, but it was accepted")
+    }
+  }
+}
+
+///|
+/// Checks a program on top of the prelude. Returns a JSON array of results,
+/// one per command: `{"status": "ok"|"info"|"error", "line", "head", "out",
+/// ...}`.
+pub fn run(src : String) -> String {
+  let e = env.val
+  restore_prelude(e)
+  let results : Array[Json] = []
+  let lines = src.split("\n").map(l => l.to_owned()).collect()
+  let head_of = (line : Int32) => {
+    let l = if line >= 1 && line <= lines.length() {
+      lines[line - 1].trim().to_owned()
+    } else {
+      ""
+    }
+    if l.length() > 80 {
+      l.clamped_view(start=0, end=77).to_owned() + "…"
+    } else {
+      l
+    }
+  }
+  let p = Parser::new(src, e) catch {
+    SyntaxError(msg, line, col) => {
+      results.push(
+        result(
+          "error",
+          line,
+          head_of(line),
+          "syntax error (\{line}:\{col}): \{msg}",
+        ),
+      )
+      return Json::array(results).stringify()
+    }
+  }
+  while true {
+    let line = p.toks[p.pos].line
+    let cmd = p.command() catch {
+      SyntaxError(msg, l, col) => {
+        results.push(
+          result("error", l, head_of(l), "syntax error (\{l}:\{col}): \{msg}"),
+        )
+        p.scope.clear()
+        p.pending.clear()
+        p.recover()
+        continue
+      }
+    }
+    guard cmd is Some(cmd) else { break }
+    let r = exec(p, cmd, line, head_of(line)) catch {
+      err => result("error", line, head_of(line), message(err))
+    }
+    results.push(r)
+  }
+  Json::array(results).stringify()
+}
+
+///|
+/// Simplifies the universe levels of the sorts in e (infer returns e.g.
+/// `Sort (imax 2 1)` for a function type; it is displayed as `Type 1`).
+fn tidy_sorts(e : @kernel.Expr) -> @kernel.Expr {
+  if e.node is Sort(l) {
+    return @kernel.sort(tidy_level(l))
+  }
+  match e.node {
+    App(f, a) => @kernel.app(tidy_sorts(f), tidy_sorts(a))
+    Lam(name~, ty~, body~, info~) =>
+      @kernel.lam(name, tidy_sorts(ty), tidy_sorts(body), info)
+    Pi(name~, ty~, body~, info~) =>
+      @kernel.pi(name, tidy_sorts(ty), tidy_sorts(body), info)
+    Let(n, t, v, b) =>
+      @kernel.let_in(n, tidy_sorts(t), tidy_sorts(v), tidy_sorts(b))
+    Proj(s, i, x) => @kernel.proj(s, i, tidy_sorts(x))
+    _ => e
+  }
+}
+
+///|
+/// A display normal form for levels: the kernel's simplification, then
+/// flattening `max` and dropping terms another term already dominates
+/// (`max 2 (max 1 1)` ↦ `2`, `max (u+1) 1` ↦ `u+1`).
+fn tidy_level(l : @kernel.Level) -> @kernel.Level {
+  let terms : Array[(@kernel.Level, Int32)] = []
+  fn collect(l : @kernel.Level) {
+    match l {
+      Max(a, b) => {
+        collect(a)
+        collect(b)
+      }
+      _ => {
+        let mut base = l
+        let mut k = 0
+        while base is Succ(x) {
+          base = x
+          k += 1
+        }
+        let base = match base {
+          IMax(a, b) => @kernel.Level::IMax(tidy_level(a), tidy_level(b))
+          b => b
+        }
+        match terms.search_by(t => t.0 == base) {
+          Some(i) => if terms[i].1 < k { terms[i] = (base, k) }
+          None => terms.push((base, k))
+        }
+      }
+    }
+  }
+  collect(@kernel.level_simplify(l))
+  let others = terms.filter(t => !(t.0 is Zero))
+  let kept = match terms.search_by(t => t.0 is Zero) {
+    Some(i) if others.iter().all(t => t.1 < terms[i].1) => others + [terms[i]]
+    _ => if others.is_empty() { terms } else { others }
+  }
+  let out = kept.map(t => {
+    let mut r = t.0
+    for _ in 0..<t.1 {
+      r = Succ(r)
+    }
+    r
+  })
+  let mut r = out[out.length() - 1]
+  for i = out.length() - 2; i >= 0; i = i - 1 {
+    r = Max(out[i], r)
+  }
+  r
+}

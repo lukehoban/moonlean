@@ -1,0 +1,21 @@
+import {
+  "lukehoban/moonlean/kernel",
+  "lukehoban/moonlean/export",
+  "moonbitlang/core/bigint",
+  "moonbitlang/core/cmp",
+  "moonbitlang/core/string",
+}
+
+options(
+  link: {
+    "js": {
+      "exports": [ "reset", "load_export", "run", "search", "describe" ],
+      "format": "esm",
+    },
+    "wasm-gc": {
+      "exports": [ "reset", "load_export", "run", "search", "describe" ],
+      "use-js-builtin-string": true,
+      "imported-string-constants": "_",
+    },
+  },
+)

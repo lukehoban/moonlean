@@ -1,0 +1,164 @@
+[
+ {
+  "name": "implicit",
+  "comment": "Implicit arguments and universe levels are filled in by the elaborator.",
+  "source": "def twice (f : α → α) (x : α) : α := f (f x)\n#print twice\n#check twice Nat.succ 3",
+  "outputs": [
+   {
+    "line": 9,
+    "severity": "information",
+    "text": "def twice.{u_1} : {α : Sort u_1} → (f : α → α) → (x : α) → α :=\nfun {α : Sort u_1} (f : α → α) (x : α) => f (f x)"
+   },
+   {
+    "line": 10,
+    "severity": "information",
+    "text": "@twice.{1} Nat Nat.succ (@OfNat.ofNat.{0} Nat (nat_lit 3) (instOfNatNat (nat_lit 3))) : Nat"
+   }
+  ]
+ },
+ {
+  "name": "numerals",
+  "comment": "Numerals and `+` go through type classes: OfNat and HAdd instances.",
+  "source": "def addTwo (n : Nat) : Nat := n + 2\n#print addTwo",
+  "outputs": [
+   {
+    "line": 15,
+    "severity": "information",
+    "text": "def addTwo : (n : Nat) → Nat :=\nfun (n : Nat) =>\n  @HAdd.hAdd.{0, 0, 0} Nat Nat Nat (@instHAdd.{0} Nat instAddNat) n\n    (@OfNat.ofNat.{0} Nat (nat_lit 2) (instOfNatNat (nat_lit 2)))"
+   }
+  ]
+ },
+ {
+  "name": "eqrec",
+  "comment": "`▸` rewrites with Eq.rec (via Eq.mpr / Eq.symm and friends).",
+  "source": "theorem symm' (α : Type) (a b : α) (h : a = b) : b = a := h ▸ Eq.refl a\n#print symm'",
+  "outputs": [
+   {
+    "line": 20,
+    "severity": "information",
+    "text": "theorem symm' : ∀ (α : Type) (a b : α) (h : @Eq.{1} α a b), @Eq.{1} α b a :=\nfun (α : Type) (a b : α) (h : @Eq.{1} α a b) =>\n  @Eq.rec.{0, 1} α a (fun (x : α) (h : @Eq.{1} α a x) => @Eq.{1} α x a) (@Eq.refl.{1} α a) b h"
+   }
+  ]
+ },
+ {
+  "name": "rfl",
+  "comment": "`rfl` proofs are checked by definitional unfolding in the kernel.",
+  "source": "theorem twoPlusTwo : 2 + 2 = 4 := rfl\n#print twoPlusTwo",
+  "outputs": [
+   {
+    "line": 25,
+    "severity": "information",
+    "text": "@[defeq] theorem twoPlusTwo : @Eq.{1} Nat\n  (@HAdd.hAdd.{0, 0, 0} Nat Nat Nat (@instHAdd.{0} Nat instAddNat)\n    (@OfNat.ofNat.{0} Nat (nat_lit 2) (instOfNatNat (nat_lit 2)))\n    (@OfNat.ofNat.{0} Nat (nat_lit 2) (instOfNatNat (nat_lit 2))))\n  (@OfNat.ofNat.{0} Nat (nat_lit 4) (instOfNatNat (nat_lit 4))) :=\n@rfl.{1} Nat\n  (@HAdd.hAdd.{0, 0, 0} Nat Nat Nat (@instHAdd.{0} Nat instAddNat)\n    (@OfNat.ofNat.{0} Nat (nat_lit 2) (instOfNatNat (nat_lit 2)))\n    (@OfNat.ofNat.{0} Nat (nat_lit 2) (instOfNatNat (nat_lit 2))))"
+   }
+  ]
+ },
+ {
+  "name": "decide",
+  "comment": "`by decide` evaluates a Decidable instance: the kernel reduces it to `true`.",
+  "source": "theorem decideEx : 10 < 20 := by decide\n#print decideEx",
+  "outputs": [
+   {
+    "line": 30,
+    "severity": "information",
+    "text": "theorem decideEx : @LT.lt.{0} Nat instLTNat (@OfNat.ofNat.{0} Nat (nat_lit 10) (instOfNatNat (nat_lit 10)))\n  (@OfNat.ofNat.{0} Nat (nat_lit 20) (instOfNatNat (nat_lit 20))) :=\n@of_decide_eq_true\n  (@LT.lt.{0} Nat instLTNat (@OfNat.ofNat.{0} Nat (nat_lit 10) (instOfNatNat (nat_lit 10)))\n    (@OfNat.ofNat.{0} Nat (nat_lit 20) (instOfNatNat (nat_lit 20))))\n  (Nat.decLt (@OfNat.ofNat.{0} Nat (nat_lit 10) (instOfNatNat (nat_lit 10)))\n    (@OfNat.ofNat.{0} Nat (nat_lit 20) (instOfNatNat (nat_lit 20))))\n  (@id.{0}\n    (@Eq.{1} Bool\n      (@Decidable.decide\n        (@LT.lt.{0} Nat instLTNat (@OfNat.ofNat.{0} Nat (nat_lit 10) (instOfNatNat (nat_lit 10)))\n          (@OfNat.ofNat.{0} Nat (nat_lit 20) (instOfNatNat (nat_lit 20))))\n        (Nat.decLt (@OfNat.ofNat.{0} Nat (nat_lit 10) (instOfNatNat (nat_lit 10)))\n          (@OfNat.ofNat.{0} Nat (nat_lit 20) (instOfNatNat (nat_lit 20)))))\n      Bool.true)\n    (@Eq.refl.{1} Bool Bool.true))"
+   }
+  ]
+ },
+ {
+  "name": "tactic",
+  "comment": "Tactics build an ordinary term; the kernel never sees the tactic script.",
+  "source": "theorem andSwap (p q : Prop) (h : p ∧ q) : q ∧ p := by\n  constructor\n  · exact h.2\n  · exact h.1\n#print andSwap",
+  "outputs": [
+   {
+    "line": 38,
+    "severity": "information",
+    "text": "theorem andSwap : ∀ (p q : Prop) (h : And p q), And q p :=\nfun (p q : Prop) (h : And p q) => @And.intro q p (@And.right p q h) (@And.left p q h)"
+   }
+  ]
+ },
+ {
+  "name": "match",
+  "comment": "`match` compiles to an auxiliary `match_1` definition (on Nat literals Lean 4.36 builds it from `dite` and `decEq`; on constructor patterns, from `casesOn`).",
+  "source": "def isZero : Nat → Bool\n  | 0 => true\n  | _ => false\n#print isZero\n#print isZero.match_1",
+  "outputs": [
+   {
+    "line": 45,
+    "severity": "information",
+    "text": "def isZero : Nat → Bool :=\nfun (x : Nat) => isZero.match_1.{1} (fun (x : Nat) => Bool) x (fun (_ : Unit) => Bool.true) fun (x : Nat) => Bool.false"
+   },
+   {
+    "line": 46,
+    "severity": "information",
+    "text": "@[instance_reducible] def isZero.match_1.{u_1} : (motive : Nat → Sort u_1) →\n  (x : Nat) →\n    (h_1 : (_ : Unit) → motive (@OfNat.ofNat.{0} Nat (nat_lit 0) (instOfNatNat (nat_lit 0)))) →\n      (h_2 : (x : Nat) → motive x) → motive x :=\nfun (motive : Nat → Sort u_1) (x : Nat)\n    (h_1 : (_ : Unit) → motive (@OfNat.ofNat.{0} Nat (nat_lit 0) (instOfNatNat (nat_lit 0))))\n    (h_2 : (x : Nat) → motive x) =>\n  @dite.{u_1} (motive x) (@Eq.{1} Nat x (@OfNat.ofNat.{0} Nat (nat_lit 0) (instOfNatNat (nat_lit 0))))\n    (instDecidableEqNat x (@OfNat.ofNat.{0} Nat (nat_lit 0) (instOfNatNat (nat_lit 0))))\n    (@Eq.ndrec_symm.{u_1, 1} Nat (@OfNat.ofNat.{0} Nat (nat_lit 0) (instOfNatNat (nat_lit 0)))\n      (fun (x : Nat) => motive x) (h_1 Unit.unit) x)\n    fun (h_1 : Not (@Eq.{1} Nat x (@OfNat.ofNat.{0} Nat (nat_lit 0) (instOfNatNat (nat_lit 0))))) => h_2 x"
+   }
+  ]
+ },
+ {
+  "name": "structural",
+  "comment": "Structural recursion compiles to brecOn (course-of-values recursion).",
+  "source": "def double : Nat → Nat\n  | 0 => 0\n  | n + 1 => double n + 2\n#print double",
+  "outputs": [
+   {
+    "line": 53,
+    "severity": "information",
+    "text": "def double : Nat → Nat :=\nfun (x : Nat) => @Nat.brecOn.{1} (fun (x : Nat) => Nat) x double._f"
+   }
+  ]
+ },
+ {
+  "name": "proof_aux",
+  "comment": "Proofs inside definitions are abstracted into auxiliary `_proof_` theorems.",
+  "source": "def zeroFin (n : Nat) : Fin (n + 1) := ⟨0, Nat.succ_pos n⟩\n#print zeroFin",
+  "outputs": [
+   {
+    "line": 58,
+    "severity": "information",
+    "text": "def zeroFin : (n : Nat) →\n  Fin\n    (@HAdd.hAdd.{0, 0, 0} Nat Nat Nat (@instHAdd.{0} Nat instAddNat) n\n      (@OfNat.ofNat.{0} Nat (nat_lit 1) (instOfNatNat (nat_lit 1)))) :=\nfun (n : Nat) =>\n  @Fin.mk\n    (@HAdd.hAdd.{0, 0, 0} Nat Nat Nat (@instHAdd.{0} Nat instAddNat) n\n      (@OfNat.ofNat.{0} Nat (nat_lit 1) (instOfNatNat (nat_lit 1))))\n    (@OfNat.ofNat.{0} Nat (nat_lit 0) (instOfNatNat (nat_lit 0))) (Nat.succ_pos n)"
+   }
+  ]
+ },
+ {
+  "name": "structure",
+  "comment": "A structure is a one-constructor inductive; fields are projection functions.",
+  "source": "structure Point where\n  x : Nat\n  y : Nat\n#print Point\n#print Point.x\n#check @Point.rec",
+  "outputs": [
+   {
+    "line": 65,
+    "severity": "information",
+    "text": "structure Point : Type\nnumber of parameters: 0\nfields:\n  Point.x : Nat\n  Point.y : Nat\nconstructor:\n  Point.mk (x y : Nat) : Point"
+   },
+   {
+    "line": 66,
+    "severity": "information",
+    "text": "@[reducible] def Point.x : (self : Point) → Nat :=\nfun (self : Point) => self.1"
+   },
+   {
+    "line": 67,
+    "severity": "information",
+    "text": "@Point.rec.{u_1} : {motive : (t : Point) → Sort u_1} →\n  (mk : (x y : Nat) → motive (Point.mk x y)) → (t : Point) → motive t"
+   }
+  ]
+ },
+ {
+  "name": "quot",
+  "comment": "The quotient constants are built into the kernel; Quot.sound is an axiom.",
+  "source": "#check @Quot.lift\n#check @Quot.sound\n#print axioms funext",
+  "outputs": [
+   {
+    "line": 71,
+    "severity": "information",
+    "text": "@Quot.lift.{u_1,\n    u_2} : {α : Sort u_1} →\n  {r : (a a : α) → Prop} →\n    {β : Sort u_2} →\n      (f : (a : α) → β) → (a : ∀ (a b : α) (a_1 : r a b), @Eq.{u_2} β (f a) (f b)) → (a : @Quot.{u_1} α r) → β"
+   },
+   {
+    "line": 72,
+    "severity": "information",
+    "text": "@Quot.sound.{u_1} : ∀ {α : Sort u_1} {r : α → α → Prop} {a b : α},\n  r a b → @Eq.{u_1} (@Quot.{u_1} α r) (@Quot.mk.{u_1} α r a) (@Quot.mk.{u_1} α r b)"
+   },
+   {
+    "line": 73,
+    "severity": "information",
+    "text": "'funext' depends on axioms: [Quot.sound.{u}]"
+   }
+  ]
+ }
+]
