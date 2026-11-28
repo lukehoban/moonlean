@@ -35,6 +35,7 @@ pub struct Parser {
   priv on_unsupported : ((Unsupported) -> Unit)?
   priv mut unsafe_const : String? // an unsafe constant on the current line
   priv mut in_decl : Bool // a scratch generation was started for a declaration
+  priv drop_proofs : Bool
 }
 
 ///|
@@ -56,7 +57,7 @@ pub fn Parser::new(
   {
     names: [Some("")],
     levels: [Some(Zero)],
-    exprs: ExprTable::new(drop_proofs),
+    exprs: ExprTable::new(),
     theorems: @hashmap.HashMap([]),
     tokens: Tokens::new(),
     carry: Buffer(),
@@ -64,6 +65,7 @@ pub fn Parser::new(
     on_unsupported,
     unsafe_const: None,
     in_decl: false,
+    drop_proofs,
   }
 }
 
@@ -197,7 +199,7 @@ fn Parser::unsupported(
 /// Only a theorem's value is built in a scratch generation: the other terms
 /// of a declaration are kept by the environment anyway.
 fn Parser::begin_decl(self : Parser) -> Unit {
-  if self.exprs.drop_proofs && !self.in_decl {
+  if self.drop_proofs && !self.in_decl {
     self.in_decl = true
     @kernel.begin_scratch()
   }
@@ -209,9 +211,7 @@ fn Parser::end_decl(self : Parser) -> Unit {
     self.in_decl = false
     @kernel.end_scratch([])
   }
-  if self.exprs.drop_proofs {
-    self.exprs.settle()
-  }
+  self.exprs.settle()
 }
 
 ///|
@@ -437,7 +437,6 @@ fn Parser::parse_expr(
         self.get(v, "type", Parser::expr_id),
         self.get(v, "body", Parser::expr_id),
         bi,
-        self.names,
       )
     }
     "letE" =>
@@ -447,7 +446,6 @@ fn Parser::parse_expr(
         self.get(v, "type", Parser::expr_id),
         self.get(v, "value", Parser::expr_id),
         self.get(v, "body", Parser::expr_id),
-        self.names,
       )
     "proj" => {
       let idx = self.get(v, "idx", Parser::int)
@@ -459,7 +457,6 @@ fn Parser::parse_expr(
         self.get(v, "typeName", Parser::name_id),
         idx,
         self.get(v, "struct", Parser::expr_id),
-        self.names,
       )
     }
     "natVal" => {
@@ -520,7 +517,7 @@ fn Parser::parse_decl(
       let thm = self.constant(c, Axiom)
       self.begin_decl()
       let thm = { ..thm, kind: Thm(self.exprs.get(value, self.names)), }
-      if self.exprs.drop_proofs {
+      if self.drop_proofs {
         self.theorems[thm.name] = value
       }
       Single(thm)

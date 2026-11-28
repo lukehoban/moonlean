@@ -133,10 +133,10 @@ The `*_wbtest.mbt` files test kernel internals.
   it. Neither the input nor the declarations are held in memory, so exports of any size (over
   2 GiB, e.g. all of Mathlib) can be checked.
 - **Dropping proofs** 🗑️: most of an export is theorem values, which nothing needs once they are
-  checked (Lean's kernel may unfold a theorem, but rarely does). `moonlean` parses with
-  `Parser::new(drop_proofs=true)`: compound expressions are only recorded, as their kind and the
-  ids of their parts (12 bytes per id), and a declaration's terms are built when its line is read,
-  in a scratch generation. The environment keeps theorems without their values
+  checked (Lean's kernel may unfold a theorem, but rarely does). The parser records compound
+  expressions only as their kind and the ids of their parts (12 bytes per id), and builds a
+  declaration's terms when its line is read; `moonlean` passes `Parser::new(drop_proofs=true)`,
+  which builds theorem values in a scratch generation. The environment keeps theorems without their values
   (`Env::drop_theorem_values`), so a value's terms are freed after checking, and those that are
   still needed (types, definitions) are kept by id. A dropped value, or a dropped term a later
   line refers to, is built again from the records when needed.
