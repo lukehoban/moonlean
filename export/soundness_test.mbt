@@ -6,7 +6,7 @@
 // which that option does not cover, built here.
 
 ///|
-/// Adds every declaration of the export, like `nael -k`: the environment and
+/// Adds every declaration of the export, like `moonlean -k`: the environment and
 /// the error of each rejected declaration.
 fn load_keep_going(file : String) -> (@kernel.Env, Map[String, String]) raise {
   let env = @kernel.Env::new()

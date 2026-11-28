@@ -304,7 +304,7 @@ pub fn Env::next_pos(self : Env) -> Int32 {
 /// Checks declaration d, which was added (unchecked) by `add_trusted` as
 /// declaration number pos, against only the constants added before it, as
 /// `add` would have then. This lets declarations be checked out of order, once
-/// the whole export has been read (see `nael -j`).
+/// the whole export has been read (see `moonlean -j`).
 pub fn Env::check(self : Env, d : Decl, pos : Int32) -> Unit raise KernelError {
   self.pos = pos
   self.limit = pos
@@ -351,7 +351,7 @@ fn Env::in_scratch(
 
 ///|
 /// Adds a declaration without checking its type and value, which may be
-/// checked later with `check` (as by `nael -j`, in other processes). Only axioms, definitions, theorems and opaques are trusted: they are added
+/// checked later with `check` (as by `moonlean -j`, in other processes). Only axioms, definitions, theorems and opaques are trusted: they are added
 /// exactly as `add` would add them. Inductives (whose constants are generated)
 /// and quotients are cheap to check and always go through `add`.
 pub fn Env::add_trusted(self : Env, d : Decl) -> Unit raise KernelError {

@@ -43,7 +43,7 @@ jobs:
           moon build --target native --release
           for f in "${files[@]}"; do
             echo "::group::$f"
-            _build/native/release/build/cmd/nael/nael.exe "$f"
+            _build/native/release/build/cmd/moonlean/moonlean.exe "$f"
             echo "::endgroup::"
           done
 

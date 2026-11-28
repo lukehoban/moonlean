@@ -1,12 +1,14 @@
-# nael 🧮
+# MoonLean 🧮
 
-[![CI](https://github.com/lukehoban/nael/actions/workflows/ci.yml/badge.svg)](https://github.com/lukehoban/nael/actions/workflows/ci.yml)
+_Formerly nael: Lean backwards._
+
+[![CI](https://github.com/lukehoban/moonlean/actions/workflows/ci.yml/badge.svg)](https://github.com/lukehoban/moonlean/actions/workflows/ci.yml)
 
 A small, readable Lean 4 kernel (type checker) written in [MoonBit](https://www.moonbitlang.com).
 
 It reads declarations exported by [lean4export](https://github.com/leanprover/lean4export)
 (NDJSON format 3.x) and re-checks them from scratch. There is no elaborator/front end:
-Lean produces the terms, nael checks them.
+Lean produces the terms, MoonLean checks them.
 
 ## 🚀 Usage
 
@@ -15,7 +17,7 @@ Install MoonBit (`curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash`
 ```sh
 moon test --target native            # also: --target wasm-gc, --target js
 moon build --target native --release
-_build/native/release/build/cmd/nael/nael.exe -v tests/lean/basic.ndjson
+_build/native/release/build/cmd/moonlean/moonlean.exe -v tests/lean/basic.ndjson
 ```
 
 `-v` prints each declaration's name to stderr before checking it, and `✓ name` once it passes;
@@ -46,10 +48,10 @@ The export is streamed, so it can be any size, and need not be on disk uncompres
 `-` reads it from stdin, and a `.zst` file is decompressed through `zstd -dc`:
 
 ```sh
-lean4export Mathlib | nael.exe -k -          # check while exporting, nothing stored
-nael.exe -k -j 8 mathlib.ndjson.zst          # about 6x smaller than the NDJSON
+lean4export Mathlib | moonlean.exe -k -          # check while exporting, nothing stored
+moonlean.exe -k -j 8 mathlib.ndjson.zst          # about 6x smaller than the NDJSON
 ```
-`moon run --target native cmd/nael -- -v tests/lean/basic.ndjson` works too. nael builds and
+`moon run --target native cmd/moonlean -- -v tests/lean/basic.ndjson` works too. MoonLean builds and
 passes its tests on the native, wasm-gc and JS backends (moon 0.1.20261119, moonc v0.10.22).
 The native build streams the export with `moonbitlang/core/async/fs`; the other backends read it
 whole with [`moonbitlang/x/fs`](https://mooncakes.io/docs/moonbitlang/x/fs) and feed it to the
@@ -70,16 +72,16 @@ Larger targets are checked together with all their `Init` dependencies:
 | [`Mutual.lean`](tests/lean/Mutual.lean): `Even`/`Odd`, `Tm`/`Spine` with mutual structural recursion, a reflexive `Ord'` | [`mutual.ndjson`](tests/lean/mutual.ndjson) (48 decls) | mutual inductive types |
 | [`Nested.lean`](tests/lean/Nested.lean): `Tree` (`List Tree`) with `size … = 4 := by decide`, `Rose` (`Array (Rose α)`), `Expr'`/`Stmt` (`Option (Expr' × Stmt)`), `Lean.Syntax` | [`nested.ndjson`](tests/lean/nested.ndjson) (310 decls) | nested inductive types (`Tree.rec_1`, …) |
 | [`Probes.lean`](tests/lean/Probes.lean): features of the Riemann Hypothesis proof — the mutual reflexive `PCert`/`OCert` (its `PrincipalizationCertificate` shape), a `partial` def, `eagerReduce`, `decide +kernel` on `2 ^ 70000`, `BitVec`/`Char`/`Int` division | [`probes.ndjson`](tests/lean/probes.ndjson) (337 decls) | reflexive mutual types, big `Nat` literals |
-| [`Soundness.lean`](tests/lean/Soundness.lean): the cases behind Lean's kernel fixes lean4#14576, #14582, #14806 and #14807, some added with `debug.skipKernelTC` so nael must reject them | [`soundness.ndjson`](tests/lean/reject/soundness.ndjson) (133 decls) | see [`export/soundness_test.mbt`](export/soundness_test.mbt) |
+| [`Soundness.lean`](tests/lean/Soundness.lean): the cases behind Lean's kernel fixes lean4#14576, #14582, #14806 and #14807, some added with `debug.skipKernelTC` so MoonLean must reject them | [`soundness.ndjson`](tests/lean/reject/soundness.ndjson) (133 decls) | see [`export/soundness_test.mbt`](export/soundness_test.mbt) |
 | [`AbbrevArgs.lean`](tests/lean/AbbrevArgs.lean): `(mk 1000000000).a = (mk 3600000000000).a := rfl`, where `mk k` has a field `fun m => m - k` | [`abbrevargs.ndjson`](tests/lean/abbrevargs.ndjson) (30 decls) | lazy delta reduction compares arguments only for regular definitions, not abbreviations such as projections (#11) |
 
 🏔️ **All of `Init`** (Lean 4.36.0): `lean4export Init` produces 58,547 declarations (347 MB NDJSON;
-not checked in), and nael checks all of them in ~30 s (0.5 GB peak memory) on an Apple M-series
+not checked in), and MoonLean checks all of them in ~30 s (0.5 GB peak memory) on an Apple M-series
 laptop, or ~8 s with `-j 8` (about 1 GB in total: the workers share the parent's memory):
 
 ```sh
 LEAN_PATH="$(lean --print-libdir)" lean4export Init > /tmp/init.ndjson
-_build/native/release/build/cmd/nael/nael.exe /tmp/init.ndjson
+_build/native/release/build/cmd/moonlean/moonlean.exe /tmp/init.ndjson
 ```
 
 > `test06` is a `def`: Lean rejects it as a `theorem` since `(α : Sort u) → α → α` is not a `Prop`.
@@ -100,18 +102,18 @@ _build/native/release/build/cmd/nael/nael.exe /tmp/init.ndjson
 | [`kernel/nested.mbt`](kernel/nested.mbt) | Nested inductive types: translated to auxiliary mutual types and back |
 | [`kernel/quot.mbt`](kernel/quot.mbt) | Quotients: `Quot`, `Quot.mk`, `Quot.lift`, `Quot.ind` with kernel-built types, and their reduction |
 | [`export/export.mbt`](export/export.mbt) | Streaming NDJSON parser |
-| [`cmd/nael`](cmd/nael/main.mbt) | Command-line checker |
+| [`cmd/moonlean`](cmd/moonlean/main.mbt) | Command-line checker |
 | [`cmd/bench`](cmd/bench/main.mbt) | Times reading, parsing and checking an export |
 
 Tests sit next to the code: [`export/export_test.mbt`](export/export_test.mbt) checks the exports
-in [`tests/lean`](tests/lean) and the declarations nael must accept or reject (bad proofs, non-positive
+in [`tests/lean`](tests/lean) and the declarations MoonLean must accept or reject (bad proofs, non-positive
 inductives, a tampered `Nat.rec` or `Quot.ind`, tampered mutual/nested recursors, invalid nested
 occurrences, wrong `Quot.lift` results and string equalities).
-[`export/soundness_test.mbt`](export/soundness_test.mbt) audits nael against Lean's kernel soundness
+[`export/soundness_test.mbt`](export/soundness_test.mbt) audits MoonLean against Lean's kernel soundness
 fixes around v4.33.1: `is_prop` must require a sort (lean4#14807), `is_def_eq` must not depend on
 earlier queries (lean4#14806), and occurrences of the types being declared must be uniform and
 well typed, also in the parameters of nested occurrences (lean4#14576, lean4#14582).
-Exports in [`tests/lean/reject`](tests/lean/reject) contain declarations nael must reject, so CI
+Exports in [`tests/lean/reject`](tests/lean/reject) contain declarations MoonLean must reject, so CI
 does not require them to check cleanly; the test asserts the exact set of rejections.
 The `*_wbtest.mbt` files test kernel internals.
 
@@ -130,15 +132,15 @@ The `*_wbtest.mbt` files test kernel internals.
 - **Recursion limit** 🪜: `whnf`, `is_def_eq` and type inference count their nesting, and a
   declaration that nests more than `Env`'s `max_depth` fails with `deep recursion` (reported
   like any other failure under `-k`) instead of overflowing the stack. Init and Std nest at most
-  about 6,200 deep. The native `nael` checks on a thread with a 1 GiB stack and a limit of
+  about 6,200 deep. The native `moonlean` checks on a thread with a 1 GiB stack and a limit of
   200,000; elsewhere the default limit (10,000 native, 400 wasm-gc, 200 JS) fits the default
   stack of an optimized build.
 - **Streaming** 🌊: `@export.Parser` is fed the export in chunks (16 MB in the native build) and
-  hands on each declaration as soon as its line is read; `nael` checks it right away and drops
+  hands on each declaration as soon as its line is read; `moonlean` checks it right away and drops
   it. Neither the input nor the declarations are held in memory, so exports of any size (over
   2 GiB, e.g. all of Mathlib) can be checked.
 - **Dropping proofs** 🗑️: most of an export is theorem values, which nothing needs once they are
-  checked (Lean's kernel may unfold a theorem, but rarely does). `nael` parses with
+  checked (Lean's kernel may unfold a theorem, but rarely does). `moonlean` parses with
   `Parser::new(drop_proofs=true)`: compound expressions are only recorded, as their kind and the
   ids of their parts (12 bytes per id), and a declaration's terms are built when its line is read,
   in a scratch generation. The environment keeps theorems without their values
@@ -151,13 +153,13 @@ The `*_wbtest.mbt` files test kernel internals.
 - **Sum types** 🧩: levels, expression nodes and declarations are enums handled by pattern matching.
 - **Errors** 💥: checking code raises `KernelError`; `Env::add` reports the first one.
 
-The exporter's recursors are not trusted: nael generates each recursor and its
+The exporter's recursors are not trusted: MoonLean generates each recursor and its
 reduction rules itself and rejects the declaration if the exported ones differ.
-For nested types (`inductive Tree | node : List Tree → Tree`), nael follows Lean's kernel: each
+For nested types (`inductive Tree | node : List Tree → Tree`), MoonLean follows Lean's kernel: each
 nested occurrence `List Tree` is replaced by an auxiliary type `_nested.List_1` with copies of
 `List`'s constructors, the resulting mutual declaration is checked and its recursors generated,
 and then everything is translated back (`_nested.List_1.rec` becomes `Tree.rec_1` on `List Tree`).
-Likewise the types of the four quotient constants are built by nael (after checking that `Eq`
+Likewise the types of the four quotient constants are built by MoonLean (after checking that `Eq`
 has the expected shape) and the exported ones must match them.
 
 ## ⏱️ Benchmark
@@ -183,9 +185,9 @@ scratch terms.
 
 - Unsafe declarations (rejected)
 - `eagerReduce` hints (Lean evaluates `Nat` terms with free variables eagerly inside them)
-- Bounds on numeral size (`LEAN_NAT_MAX_SIZE`); nael instead refuses huge exponents and shifts
+- Bounds on numeral size (`LEAN_NAT_MAX_SIZE`); MoonLean instead refuses huge exponents and shifts
 
 ## 📜 History
 
-nael started as a Go implementation, which was ported line for line to MoonBit and then
+MoonLean started as a Go implementation, which was ported line for line to MoonBit and then
 removed once the MoonBit version matched it in features, tests and speed.

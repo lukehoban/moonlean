@@ -1,8 +1,8 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "lukehoban/nael/export"
+package "lukehoban/moonlean/export"
 
 import {
-  "lukehoban/nael/kernel",
+  "lukehoban/moonlean/kernel",
 }
 
 // Values

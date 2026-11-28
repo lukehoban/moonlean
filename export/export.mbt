@@ -11,7 +11,7 @@ fn[T] fail(msg : String) -> T raise ExportError {
 }
 
 ///|
-/// A declaration that nael does not support, such as an unsafe one.
+/// A declaration that MoonLean does not support, such as an unsafe one.
 pub(all) struct Unsupported {
   line : Int32
   name : String

@@ -1031,7 +1031,7 @@ test "unsupported declarations are skipped only on request" {
 // Dropping theorem values
 
 ///|
-/// Checks an export as cmd/nael does, dropping theorem values once checked;
+/// Checks an export as cmd/moonlean does, dropping theorem values once checked;
 /// returns the errors, by declaration.
 fn check_dropping(data : Bytes) -> Array[String] raise {
   let p = @export.Parser::new(drop_proofs=true)

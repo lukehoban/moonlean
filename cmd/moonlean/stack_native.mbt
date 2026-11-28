@@ -16,7 +16,7 @@ let on_stack_fn : Ref[(() -> Unit)?] = { val: None, }
 extern "C" fn run_with_stack_ffi(
   size : Int64,
   f : FuncRef[() -> Int32],
-) -> Int32 = "nael_run_with_stack"
+) -> Int32 = "moonlean_run_with_stack"
 
 ///|
 /// Runs f on a thread with a STACK_SIZE stack and waits for it to finish.
@@ -30,7 +30,7 @@ fn on_stack(f : () -> Unit) -> Unit {
   })
   on_stack_fn.val = None
   if r != 0 {
-    eprintln("nael: cannot start the checking thread (error \{r})")
+    eprintln("moonlean: cannot start the checking thread (error \{r})")
     @env.exit(1)
   }
 }

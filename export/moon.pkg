@@ -1,5 +1,5 @@
 import {
-  "lukehoban/nael/kernel",
+  "lukehoban/moonlean/kernel",
   "moonbitlang/core/json",
   "moonbitlang/core/string",
   "moonbitlang/core/encoding/utf8",

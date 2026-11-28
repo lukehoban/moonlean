@@ -5,7 +5,7 @@
 /// that failed before it: it is attributed to the root cause of that
 /// declaration. With -k, one root cause can make thousands of declarations
 /// fail, and the root causes are what needs fixing. A declaration that is
-/// skipped because nael does not support it (see Summary::skip) is treated
+/// skipped because MoonLean does not support it (see Summary::skip) is treated
 /// like a root cause, but counted separately.
 priv struct Summary {
   mut total : Int32

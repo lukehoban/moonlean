@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "lukehoban/nael/kernel"
+package "lukehoban/moonlean/kernel"
 
 import {
   "moonbitlang/core/bigint",
@@ -104,7 +104,7 @@ pub fn Env::new(max_depth? : Int32) -> Self
 pub fn Env::next_pos(Self) -> Int32
 
 pub struct Expr {
-  id : Int32
+  id : Int64
   hash : Int32
   node : Node
   bvar_range : Int32
