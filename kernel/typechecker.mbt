@@ -9,8 +9,10 @@ priv struct TypeChecker {
   infer_cache : @hashmap.HashMap[Expr, Expr] // types computed with full checking
   infer_only_cache : @hashmap.HashMap[Expr, Expr] // types computed without checking
   whnf_core_cache : @hashmap.HashMap[Expr, Expr]
+  whnf_core_cheap_cache : @hashmap.HashMap[Expr, Expr] // whnf_core with cheap_proj
   whnf_cache : @hashmap.HashMap[Expr, Expr]
   eqv_cache : @hashmap.HashMap[(Expr, Expr), Bool] // IsDefEq results, successes and failures
+  same_head_failed : @hashset.HashSet[(Expr, Expr)] // same-head pairs whose arguments differ
   mut depth : Int32 // nested infer/whnf/is_def_eq calls (see enter)
 }
 
@@ -22,8 +24,10 @@ fn TypeChecker::new(env : Env, level_params : Array[String]) -> TypeChecker {
     infer_cache: @hashmap.HashMap([]),
     infer_only_cache: @hashmap.HashMap([]),
     whnf_core_cache: @hashmap.HashMap([]),
+    whnf_core_cheap_cache: @hashmap.HashMap([]),
     whnf_cache: @hashmap.HashMap([]),
     eqv_cache: @hashmap.HashMap([]),
+    same_head_failed: @hashset.HashSet([]),
     depth: 0,
   }
 }

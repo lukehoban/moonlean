@@ -27,3 +27,4 @@ export_module Soundness reject/soundness.ndjson IsProp.boom DefEq.Gate NonTrans.
 export_module RecStruct recstruct.ndjson recStructProj recStructDep
 export_module AbbrevArgs abbrevargs.ndjson abbrevArgsTarget
 export_module QuotProj quotproj.ndjson quotProj
+export_module ProjLazy projlazy.ndjson projLazyTarget

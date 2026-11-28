@@ -68,13 +68,17 @@ fn TypeChecker::is_def_eq_binders(
 
 ///|
 /// The slow path: reduce both sides step by step and compare.
+/// (Lean: type_checker::is_def_eq_core.)
 fn TypeChecker::is_def_eq_core(
   self : TypeChecker,
   t : Expr,
   s : Expr,
 ) -> Bool raise KernelError {
-  let t = self.whnf_core(t)
-  let s = self.whnf_core(s)
+  // Like Lean, reduce projections only with whnf_core here (cheap_proj), so
+  // that `a.i =?= b.i` can be decided by unfolding a and b lazily instead of
+  // fully reducing them up front.
+  let t = self.whnf_core(t, cheap_proj=true)
+  let s = self.whnf_core(s, cheap_proj=true)
   if self.quick_is_def_eq(t, s) is Some(r) {
     return r
   }
@@ -86,57 +90,174 @@ fn TypeChecker::is_def_eq_core(
   if self.is_def_eq_nat(t, s) is Some(r) {
     return r
   }
-  self.lazy_delta_reduction(t, s)
+  let (r, t, s) = self.lazy_delta_reduction(t, s)
+  if r is Some(r) {
+    return r
+  }
+  if (t.node, s.node) is (Proj(_, i, a), Proj(_, j, b)) &&
+    i == j &&
+    self.lazy_delta_proj_reduction(a, b, i) {
+    return true
+  }
+  // Now reduce projections fully.
+  let t1 = self.whnf_core(t)
+  let s1 = self.whnf_core(s)
+  if t1 != t || s1 != s {
+    return self.is_def_eq(t1, s1)
+  }
+  self.is_def_eq_unfolded(t, s)
+}
+
+///|
+priv enum DeltaStep {
+  Continue
+  Stuck // neither side can be unfolded
+  Equal
+  Different
 }
 
 ///|
 /// Unfolds definitions step by step, always unfolding the side with the
 /// greater definitional height first, until the two sides are decided equal
-/// or neither can be unfolded further.
+/// or different, or neither can be unfolded further; then returns None and
+/// the unfolded terms. (Lean: lazy_delta_reduction.)
 fn TypeChecker::lazy_delta_reduction(
   self : TypeChecker,
   t : Expr,
   s : Expr,
-) -> Bool raise KernelError {
+) -> (Bool?, Expr, Expr) raise KernelError {
   let mut t = t
   let mut s = s
   for ;; {
     if self.is_def_eq_nat(t, s) is Some(r) {
-      return r
+      return (Some(r), t, s)
     }
     // Like Lean, only evaluate closed Nat terms here: with free variables,
     // evaluating e.g. the argument of `Nat.succ` could recurse very deeply.
     if !t.has_fvar && !s.has_fvar {
       if self.reduce_nat(t) is Some(v) {
-        return self.is_def_eq(v, s)
+        return (Some(self.is_def_eq(v, s)), t, s)
       }
       if self.reduce_nat(s) is Some(v) {
-        return self.is_def_eq(t, v)
+        return (Some(self.is_def_eq(t, v)), t, s)
       }
     }
-    match (self.delta_info(t), self.delta_info(s)) {
-      (None, None) => return self.is_def_eq_unfolded(t, s)
-      (Some(dt), Some(ds)) if dt.rank() == ds.rank() => {
-        // Same height. If it is the same regular definition, try the
-        // arguments first. Like Lean, not for abbreviations (e.g. structure
-        // projections): their arguments may differ while the results agree,
-        // and comparing them can force huge structural Nat computations
-        // under binders, where literal arithmetic does not apply.
-        if dt.name == ds.name &&
-          dt.kind is Defn(_, Regular(_)) &&
-          self.is_def_eq_same_head(t, s) {
-          return true
+    let (r, t1, s1) = self.lazy_delta_step(t, s)
+    t = t1
+    s = s1
+    match r {
+      Continue => ()
+      Stuck => return (None, t, s)
+      Equal => return (Some(true), t, s)
+      Different => return (Some(false), t, s)
+    }
+  }
+}
+
+///|
+/// One step of lazy delta reduction. (Lean: lazy_delta_reduction_step.)
+fn TypeChecker::lazy_delta_step(
+  self : TypeChecker,
+  t : Expr,
+  s : Expr,
+) -> (DeltaStep, Expr, Expr) raise KernelError {
+  let (t, s) = match (self.delta_info(t), self.delta_info(s)) {
+    (None, None) => return (Stuck, t, s)
+    // Like Lean, if the other side is a projection application, reduce that
+    // first instead of unfolding a possibly expensive definition.
+    (Some(_), None) =>
+      match self.try_unfold_proj_app(s) {
+        Some(s) => (t, s)
+        None => (self.unfold(t), s)
+      }
+    (None, Some(_)) =>
+      match self.try_unfold_proj_app(t) {
+        Some(t) => (t, s)
+        None => (t, self.unfold(s))
+      }
+    (Some(dt), Some(ds)) if dt.rank() == ds.rank() => {
+      // Same height. If it is the same regular definition, try the
+      // arguments first. Like Lean, not for abbreviations (e.g. structure
+      // projections): their arguments may differ while the results agree,
+      // and comparing them can force huge structural Nat computations
+      // under binders, where literal arithmetic does not apply.
+      if dt.name == ds.name &&
+        dt.kind is Defn(_, Regular(_)) &&
+        self.is_def_eq_same_head(t, s) {
+        return (Equal, t, s)
+      }
+      (self.unfold(t), self.unfold(s))
+    }
+    (Some(dt), Some(ds)) if ds.rank() > dt.rank() => (t, self.unfold(s))
+    _ => (self.unfold(t), s)
+  }
+  match self.quick_is_def_eq(t, s) {
+    Some(true) => (Equal, t, s)
+    Some(false) => (Different, t, s)
+    None => (Continue, t, s)
+  }
+}
+
+///|
+/// `a.i =?= b.i`: unfolds a and b lazily until they are decided equal, or
+/// else compares their i-th fields. (Lean: lazy_delta_proj_reduction.)
+fn TypeChecker::lazy_delta_proj_reduction(
+  self : TypeChecker,
+  a : Expr,
+  b : Expr,
+  idx : Int32,
+) -> Bool raise KernelError {
+  let mut a = a
+  let mut b = b
+  for ;; {
+    let (r, a1, b1) = self.lazy_delta_step(a, b)
+    a = a1
+    b = b1
+    match r {
+      Continue => ()
+      Equal => return true
+      Stuck | Different =>
+        return match (self.proj_field(a, idx), self.proj_field(b, idx)) {
+          (Some(x), Some(y)) => self.is_def_eq(x, y)
+          _ => self.is_def_eq(a, b)
         }
-        t = self.unfold(t)
-        s = self.unfold(s)
-      }
-      (Some(dt), Some(ds)) if ds.rank() > dt.rank() => s = self.unfold(s)
-      (None, Some(_)) => s = self.unfold(s)
-      _ => t = self.unfold(t)
     }
-    if self.quick_is_def_eq(t, s) is Some(r) {
-      return r
-    }
+  }
+}
+
+///|
+/// The idx-th field of e if e is a constructor application (or a string
+/// literal). (Lean: reduce_proj_core.)
+fn TypeChecker::proj_field(
+  self : TypeChecker,
+  e : Expr,
+  idx : Int32,
+) -> Expr? raise KernelError {
+  let e = if e.node is StrLit(lit) {
+    self.whnf(str_lit_to_ctor(lit))
+  } else {
+    e
+  }
+  let (c, args) = e.app_args()
+  guard c.node is Const(n, _) && self.env.get(n) is Some({ kind: Ctor(cv), .. }) else {
+    return None
+  }
+  args.get(cv.num_params + idx)
+}
+
+///|
+/// Reduces e with whnf_core if it is a projection applied to arguments.
+/// (Lean: try_unfold_proj_app.)
+fn TypeChecker::try_unfold_proj_app(
+  self : TypeChecker,
+  e : Expr,
+) -> Expr? raise KernelError {
+  guard e.head().node is Proj(_, _, _) else { return None }
+  let r = self.whnf_core(e)
+  if r != e {
+    Some(r)
+  } else {
+    None
   }
 }
 
@@ -152,12 +273,24 @@ fn TypeChecker::is_def_eq_same_head(
   guard tf.node is Const(_, tls) && sf.node is Const(_, sls) else {
     return false
   }
-  levels_equiv(tls, sls) && self.is_def_eq_args(targs, sargs)
+  if targs.length() != sargs.length() || self.same_head_failed.contains((t, s)) {
+    return false
+  }
+  // Like Lean (is_def_eq_args), compare the arguments from last to first,
+  // and remember failures.
+  let mut ok = levels_equiv(tls, sls)
+  for i = targs.length() - 1; ok && i >= 0; i = i - 1 {
+    ok = self.is_def_eq(targs[i], sargs[i])
+  }
+  if !ok {
+    self.same_head_failed.add((t, s))
+  }
+  ok
 }
 
 ///|
 fn TypeChecker::unfold(self : TypeChecker, e : Expr) -> Expr raise KernelError {
-  self.whnf_core(self.unfold_definition(e).unwrap())
+  self.whnf_core(self.unfold_definition(e).unwrap(), cheap_proj=true)
 }
 
 ///|

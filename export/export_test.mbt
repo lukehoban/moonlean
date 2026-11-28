@@ -565,6 +565,14 @@ test "abbrev arguments export" {
   )
 }
 
+///|
+/// `(slow n s).a =?= (slow' n s).a` must be decided by unfolding `slow'`
+/// lazily, not by first reducing `slow n s` (n = 10^9 steps) to a
+/// constructor (tests/lean/projlazy.ndjson).
+test "lazy projection comparison export" {
+  assert_true(load_env(file="projlazy.ndjson").get("projLazyTarget") is Some(_))
+}
+
 // Mutual and nested inductive types (tests/lean/mutual.ndjson, nested.ndjson)
 
 ///|
