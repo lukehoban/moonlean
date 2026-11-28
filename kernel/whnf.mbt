@@ -1,14 +1,22 @@
 ///|
 /// Reduces e to weak head normal form using beta, zeta (let), projection and
-/// recursor (iota) reduction, but without unfolding definitions.
+/// recursor (iota) reduction, but without unfolding definitions. With
+/// cheap_proj, the structure of a projection is reduced only by whnf_core,
+/// not by whnf (Lean: cheap_proj).
 fn TypeChecker::whnf_core(
   self : TypeChecker,
   e : Expr,
+  cheap_proj~ : Bool = false,
 ) -> Expr raise KernelError {
   guard e.node is (App(_, _) | Let(_, _, _, _) | Proj(_, _, _)) else {
     return e
   }
-  if self.whnf_core_cache.get(e) is Some(r) {
+  let cache = if cheap_proj {
+    self.whnf_core_cheap_cache
+  } else {
+    self.whnf_core_cache
+  }
+  if cache.get(e) is Some(r) {
     return r
   }
   self.enter()
@@ -16,27 +24,27 @@ fn TypeChecker::whnf_core(
     self.depth -= 1
   }
   let r = match e.node {
-    Let(_, _, v, body) => self.whnf_core(instantiate(body, v))
+    Let(_, _, v, body) => self.whnf_core(instantiate(body, v), cheap_proj~)
     Proj(_, idx, s) =>
-      match self.reduce_proj(idx, s) {
-        Some(v) => self.whnf_core(v)
+      match self.reduce_proj(idx, s, cheap_proj~) {
+        Some(v) => self.whnf_core(v, cheap_proj~)
         None => e
       }
     _ => {
       let (f0, args) = e.app_args()
-      let f = self.whnf_core(f0)
+      let f = self.whnf_core(f0, cheap_proj~)
       if f.node is Lam(..) {
-        self.whnf_core(beta(f, args))
+        self.whnf_core(beta(f, args), cheap_proj~)
       } else if self.reduce_rec(f, args) is Some(v) {
-        self.whnf_core(v)
+        self.whnf_core(v, cheap_proj~)
       } else if f != f0 {
-        self.whnf_core(mk_apps(f, args))
+        self.whnf_core(mk_apps(f, args), cheap_proj~)
       } else {
         e
       }
     }
   }
-  self.whnf_core_cache[e] = r
+  cache[e] = r
   r
 }
 
@@ -96,8 +104,14 @@ fn TypeChecker::reduce_proj(
   self : TypeChecker,
   idx : Int32,
   s : Expr,
+  cheap_proj~ : Bool = false,
 ) -> Expr? raise KernelError {
-  let s = match self.whnf(s) {
+  let s = if cheap_proj {
+    self.whnf_core(s, cheap_proj=true)
+  } else {
+    self.whnf(s)
+  }
+  let s = match s {
     { node: StrLit(lit), .. } => self.whnf(str_lit_to_ctor(lit))
     s => s
   }

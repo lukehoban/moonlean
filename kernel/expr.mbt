@@ -17,7 +17,7 @@ pub(all) enum BinderInfo {
 /// the type checker's caches hit for any equal term. Binder names and binder
 /// info are not part of the identity, so alpha-equivalent terms share a node.
 pub struct Expr {
-  id : Int32
+  id : Int64 // unique; Int64 so that long runs cannot wrap it around
   hash : Int32 // of the node, for the intern table
   node : Node
   bvar_range : Int32 // 1 + largest loose bound variable index (0 = closed)
@@ -47,11 +47,11 @@ pub impl Eq for Expr with fn equal(a, b) {
 
 ///|
 pub impl Hash for Expr with fn hash_combine(self, h) {
-  h.combine_int(self.id)
+  h.combine_int64(self.id)
 }
 
 ///|
-let next_id : Ref[Int32] = Ref(0)
+let next_id : Ref[Int64] = Ref(0L)
 
 ///|
 /// Node identity for hash-consing: children by id, binder names and info ignored.
@@ -93,18 +93,23 @@ fn node_hash(node : Node) -> Int32 {
       h
     }
     App(f, a) => app_hash(f, a)
-    Lam(ty=t, body=b, ..) => mix(mix(6, t.id), b.id)
-    Pi(ty=t, body=b, ..) => mix(mix(7, t.id), b.id)
-    Let(_, t, v, b) => mix(mix(mix(8, t.id), v.id), b.id)
+    Lam(ty=t, body=b, ..) => mix(mix(6, t.id_hash()), b.id_hash())
+    Pi(ty=t, body=b, ..) => mix(mix(7, t.id_hash()), b.id_hash())
+    Let(_, t, v, b) => mix(mix(mix(8, t.id_hash()), v.id_hash()), b.id_hash())
     NatLit(n) => mix(9, Hash::hash(n))
     StrLit(s) => mix(10, Hash::hash(s))
-    Proj(n, i, s) => mix(mix(mix(11, Hash::hash(n)), i), s.id)
+    Proj(n, i, s) => mix(mix(mix(11, Hash::hash(n)), i), s.id_hash())
   }
 }
 
 ///|
 fn app_hash(f : Expr, a : Expr) -> Int32 {
-  mix(mix(5, f.id), a.id)
+  mix(mix(5, f.id_hash()), a.id_hash())
+}
+
+///|
+fn Expr::id_hash(self : Expr) -> Int32 {
+  self.id.to_int() ^ (self.id >> 32).to_int()
 }
 
 ///|
@@ -204,7 +209,7 @@ let scratch_active : Ref[Bool] = Ref(false)
 ///|
 /// Nodes with a larger id were created in the current scratch generation
 /// (none when there is no scratch generation).
-let scratch_base : Ref[Int32] = Ref(2147483647)
+let scratch_base : Ref[Int64] = Ref(9223372036854775807L)
 
 ///|
 fn new_expr(node : Node, hash : Int32) -> Expr {
@@ -343,7 +348,7 @@ pub fn end_scratch(roots : Array[Expr]) -> Unit {
   }
   scratch_roots.clear()
   scratch_active.val = false
-  scratch_base.val = 2147483647
+  scratch_base.val = 9223372036854775807L
   scratch.val = InternTable::new(scratch_capacity)
 }
 
@@ -492,8 +497,10 @@ let rewrite_pool : Array[RewriteCache] = []
 let rewrite_cache_max : Int32 = 1 << 16
 
 ///|
+/// Binder depths stay far below 2^24 (recursion is bounded, see
+/// TypeChecker::enter), so the key is unique.
 fn rewrite_key(e : Expr, depth : Int32) -> Int64 {
-  (e.id.to_int64() << 32) | depth.to_int64()
+  (e.id << 24) ^ depth.to_int64()
 }
 
 ///|
@@ -740,7 +747,7 @@ fn mk_binders(
 /// Whether some subterm of e satisfies pred. Stops at the first match; shared
 /// subterms are visited once.
 fn Expr::any(self : Expr, pred : (Expr) -> Bool) -> Bool {
-  let visited : @hashset.HashSet[Int32] = @hashset.HashSet([])
+  let visited : @hashset.HashSet[Int64] = @hashset.HashSet([])
   fn go(e : Expr) -> Bool {
     if pred(e) {
       return true
