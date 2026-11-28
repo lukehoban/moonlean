@@ -1,5 +1,5 @@
 -- A projection whose value is a partial application of Quot.lift, applied to
--- Quot.mk (lukehoban/nael#28; Mathlib's FreeGroup.prod_mk, PerfectClosure.mk_inv).
+-- Quot.mk (lukehoban/moonlean#28; Mathlib's FreeGroup.prod_mk, PerfectClosure.mk_inv).
 def r : Nat → Nat → Prop := fun _ _ => False
 
 structure H where

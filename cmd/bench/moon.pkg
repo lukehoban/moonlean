@@ -1,6 +1,6 @@
 import {
-  "lukehoban/nael/kernel",
-  "lukehoban/nael/export",
+  "lukehoban/moonlean/kernel",
+  "lukehoban/moonlean/export",
   "moonbitlang/core/env",
   "moonbitlang/x/fs",
 }

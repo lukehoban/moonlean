@@ -1,9 +1,9 @@
 ///|
-/// Command nael type checks a Lean 4 export file (lean4export NDJSON format).
+/// Command moonlean type checks a Lean 4 export file (lean4export NDJSON format).
 ///
-///   nael [-v] [-k] [-j N] file.ndjson
-///   nael [-v] [-k] [-j N] file.ndjson.zst
-///   lean4export Mod | nael [-v] [-k] [-j N] -
+///   moonlean [-v] [-k] [-j N] file.ndjson
+///   moonlean [-v] [-k] [-j N] file.ndjson.zst
+///   lean4export Mod | moonlean [-v] [-k] [-j N] -
 ///
 /// The export is streamed, so it can be any size. With `-`, it is read from
 /// stdin; a `.zst` file is decompressed with `zstd -dc` (native only, like
@@ -13,7 +13,7 @@
 /// checking continues. Declarations that then fail only because they use a
 /// constant of a failed declaration are cascades: they are counted, and
 /// listed with -v, but only the root causes are reported as errors and
-/// listed at the end (see Summary). Declarations that nael does not
+/// listed at the end (see Summary). Declarations that MoonLean does not
 /// support, such as unsafe ones, are skipped and reported, rather than
 /// stopping the parse; their dependents fail as cascades. Any failure or skip
 /// makes the exit status 1.
@@ -37,7 +37,7 @@ priv struct Options {
 
 ///|
 fn usage() -> Options {
-  eprintln("usage: nael [-v] [-k] [-j N] (file.ndjson | file.ndjson.zst | -)")
+  eprintln("usage: moonlean [-v] [-k] [-j N] (file.ndjson | file.ndjson.zst | -)")
   @env.exit(2)
 }
 

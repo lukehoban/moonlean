@@ -1,5 +1,5 @@
 ///|
-/// Command bench reports how long nael takes to read, parse and check an export file.
+/// Command bench reports how long MoonLean takes to read, parse and check an export file.
 ///
 ///   bench file.ndjson
 fn main {

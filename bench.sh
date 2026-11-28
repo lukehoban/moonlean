@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Times native nael on the test exports plus a large Init export (best of 5).
+# Times native MoonLean on the test exports plus a large Init export (best of 5).
 # Requires moon and python3; for the Init export also lean and lean4export
 # (set LEAN4EXPORT to its binary; default: lean4export on PATH).
 set -euo pipefail
 cd "$(dirname "$0")"
-out=${BENCH_DIR:-/tmp/nael-bench}
+out=${BENCH_DIR:-/tmp/moonlean-bench}
 mkdir -p "$out"
 
 # Init-heavy theorems (~1,200 declarations).
@@ -42,7 +42,7 @@ for f in files:
         m = re.search(r"read (\d+) ms, parse (\d+) ms, check (\d+) ms, (\d+)", line)
         read, parse, check = min(read, int(m[1])), min(parse, int(m[2])), min(check, int(m[3]))
         t = time.perf_counter()
-        subprocess.run([f"{mb}/nael/nael.exe", f], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([f"{mb}/moonlean/moonlean.exe", f], check=True, stdout=subprocess.DEVNULL)
         wall = min(wall, time.perf_counter() - t)
     print(f"| {f.rsplit('/', 1)[1]} | {m[4]} | {read} ms | {parse} ms | {check} ms | {wall*1000:.0f} ms |")
 PY2

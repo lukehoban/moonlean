@@ -1,4 +1,4 @@
--- Projections out of recursive structures (lukehoban/nael#10): Lean's kernel
+-- Projections out of recursive structures (lukehoban/moonlean#10): Lean's kernel
 -- accepts them, although structure eta does not apply to recursive types.
 structure RT where
   name : Nat

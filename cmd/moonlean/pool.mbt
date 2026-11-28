@@ -122,7 +122,7 @@ fn Pool::finish(self : Pool, c : Checker) -> Unit {
         self.work(c, lo, hi)
       }
       if pid < 0 {
-        eprintln("nael: cannot start a worker")
+        eprintln("moonlean: cannot start a worker")
         self.stop()
       }
       self.workers.push({ pid, fd: worker_fd(), out: @buffer.Buffer(), lo, hi, })

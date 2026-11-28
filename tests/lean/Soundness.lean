@@ -3,7 +3,7 @@ open Lean
 
 /-! Declarations for the soundness audit against the Lean v4.33.1-era kernel fixes (issue #18).
 Most are ordinary; those marked "skips the kernel" are added with `debug.skipKernelTC`, so the
-export contains them although Lean's kernel rejects them, and nael must reject them too. The
+export contains them although Lean's kernel rejects them, and MoonLean must reject them too. The
 inductive types Lean rejects can't be added that way; export_test.mbt builds them. -/
 
 set_option maxRecDepth 10000

@@ -1,4 +1,4 @@
-name = "lukehoban/nael"
+name = "lukehoban/moonlean"
 
 version = "0.1.0"
 
