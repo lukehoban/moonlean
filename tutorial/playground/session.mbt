@@ -7,6 +7,9 @@
 let env : Ref[@kernel.Env] = Ref(@kernel.Env::new(max_depth=360))
 
 ///|
+let depth_limit : Ref[Int32] = Ref(360)
+
+///|
 /// Constants belonging to the prelude: `run` removes any constant not in it.
 let prelude_consts : Ref[Set[String]] = Ref(Set([]))
 
@@ -31,10 +34,125 @@ fn mark_prelude(e : @kernel.Env) -> Unit {
 }
 
 ///|
+/// Theorems loaded without their proofs (see `stream_begin`): `#print axioms`
+/// lists them apart from the axioms.
+let unproved : Ref[Set[String]] = Ref(Set([]))
+
+///|
+/// The environments not in use, by name (see `select`), with their prelude
+/// constants and unproved theorems.
+let others : Map[String, (@kernel.Env, Set[String], Set[String])] = Map([])
+
+///|
+let current : Ref[String] = Ref("main")
+
+///|
+/// Makes the environment called name current, creating an empty one if
+/// there is none, and returns its prelude size. Lesson 9 loads the
+/// Riemann hypothesis' statement into its own environment, so that Mathlib's
+/// names do not clash with those the other lessons declare.
+pub fn select(name : String) -> Int32 {
+  if name != current.val {
+    others[current.val] = (env.val, prelude_consts.val, unproved.val)
+    let (e, pc, u) = match others.get(name) {
+      Some(x) => x
+      None => (@kernel.Env::new(max_depth=depth_limit.val), Set([]), Set([]))
+    }
+    others.remove(name)
+    env.val = e
+    prelude_consts.val = pc
+    unproved.val = u
+    current.val = name
+  }
+  prelude_consts.val.length()
+}
+
+///|
+priv struct Stream {
+  parser : @export.Parser
+  mut added : Int32
+  mut skipped : Int32
+  errors : Array[Json]
+}
+
+///|
+let stream : Ref[Stream?] = Ref(None)
+
+///|
+/// Starts checking an export and adding it to the prelude in chunks, like
+/// `load_export` without holding the whole text. Feed it with `stream_feed`
+/// and end with `stream_end`. The names in unproved are theorems that the
+/// export gives as axioms, their proofs left out (see tutorial/rh/extract.py),
+/// one per line; `#print axioms` lists them separately.
+pub fn stream_begin(unproved_names : String) -> Unit {
+  restore_prelude(env.val)
+  for n in unproved_names.split("\n") {
+    if n != "" {
+      unproved.val.add(n.to_owned())
+    }
+  }
+  stream.val = Some({
+    parser: @export.Parser::new(),
+    added: 0,
+    skipped: 0,
+    errors: [],
+  })
+}
+
+///|
+fn Stream::on_decl(self : Stream, d : @kernel.Decl) -> Unit {
+  let e = env.val
+  if d.constants().iter().all(n => e.get(n) is Some(_)) {
+    self.skipped += 1
+    return
+  }
+  e.add(d) catch {
+    @kernel.KernelError(msg) => {
+      self.errors.push(Json::string(msg))
+      return
+    }
+  }
+  self.added += 1
+}
+
+///|
+/// Feeds the next chunk of the export to `stream_begin`'s parser. Returns ""
+/// or a parse error.
+pub fn stream_feed(chunk : String) -> String {
+  guard stream.val is Some(s) else { return "no stream_begin" }
+  s.parser.feed(@utf8.encode(chunk), d => s.on_decl(d)) catch {
+    @export.ExportError(msg) => return msg
+  }
+  ""
+}
+
+///|
+/// Ends the export, and returns `{"added": n, "skipped": n, "errors": [...]}`
+/// or `{"error": msg}`.
+pub fn stream_end() -> String {
+  guard stream.val is Some(s) else {
+    return ({ "error": "no stream_begin" } : Json).stringify()
+  }
+  stream.val = None
+  s.parser.finish(d => s.on_decl(d)) catch {
+    @export.ExportError(msg) => return ({ "error": msg } : Json).stringify()
+  }
+  mark_prelude(env.val)
+  (
+    {
+      "added": s.added.to_double(),
+      "skipped": s.skipped.to_double(),
+      "errors": s.errors,
+    } : Json).stringify()
+}
+
+///|
 /// Replaces the environment by an empty one with the given recursion limit.
 pub fn reset(max_depth : Int32) -> Unit {
   env.val = @kernel.Env::new(max_depth~)
+  depth_limit.val = max_depth
   prelude_consts.val = Set([])
+  unproved.val = Set([])
 }
 
 ///|
@@ -434,11 +552,16 @@ fn exec(p : Parser, cmd : Command, line : Int32, head : String) -> Json raise {
       guard env.val.get(n) is Some(_) else {
         raise Rejected("unknown constant \{n}")
       }
-      let axs = axioms_of(n)
-      let out = if axs.is_empty() {
+      let all = axioms_of(n)
+      let axs = all.filter(a => !unproved.val.contains(a))
+      let thms = all.filter(a => unproved.val.contains(a))
+      let mut out = if axs.is_empty() {
         "'\{n}' does not depend on any axioms"
       } else {
         "'\{n}' depends on axioms: [\{axs.join(", ")}]"
+      }
+      if !thms.is_empty() {
+        out += "\nand on \{thms.length()} theorems whose proofs were left out of this export"
       }
       result("ok", line, head, out)
     }

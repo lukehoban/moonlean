@@ -113,3 +113,6 @@ pre.lean { color: #c0caf5; } pre.kernel { color: #a9d8b8; } pre.ndjson { color: 
 .pipeline > div small { display: block; color: var(--dim); font-size: 12px; margin-top: 2px; }
 .pipeline > div.trusted { border-color: #2f5f3c; }
 .pipeline > span { align-self: center; color: var(--dim); }
+.rh-panel { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; background: var(--panel); border: 1px solid #2f5f3c; border-radius: 8px; padding: 10px 12px; margin: 14px 0; }
+.rh-panel progress { width: 200px; }
+.rh-status { color: var(--dim); font-size: 14px; }

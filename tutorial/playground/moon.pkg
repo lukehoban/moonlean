@@ -4,16 +4,37 @@ import {
   "moonbitlang/core/bigint",
   "moonbitlang/core/cmp",
   "moonbitlang/core/string",
+  "moonbitlang/core/encoding/utf8",
 }
 
 options(
   link: {
     "js": {
-      "exports": [ "reset", "load_export", "run", "search", "describe" ],
+      "exports": [
+        "reset",
+        "load_export",
+        "run",
+        "search",
+        "describe",
+        "select",
+        "stream_begin",
+        "stream_feed",
+        "stream_end",
+      ],
       "format": "esm",
     },
     "wasm-gc": {
-      "exports": [ "reset", "load_export", "run", "search", "describe" ],
+      "exports": [
+        "reset",
+        "load_export",
+        "run",
+        "search",
+        "describe",
+        "select",
+        "stream_begin",
+        "stream_feed",
+        "stream_end",
+      ],
       "use-js-builtin-string": true,
       "imported-string-constants": "_",
     },

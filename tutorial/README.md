@@ -16,7 +16,7 @@ on nael, compiled to wasm-gc, with a JavaScript build as the fallback.
 | 6 | Propositions as types: `pp.all` proof terms, `Eq` and `Eq.rec`, tactics to terms |
 | 7 | Quotients and the three axioms |
 | 8 | From elaboration to the kernel: implicits, instances, `match_` auxiliaries, `brecOn`, NDJSON |
-| 9 | Finale: what checking `riemannHypothesis` means, and why `#print axioms` and the statement matter |
+| 9 | Finale: checks the last line of the Riemann hypothesis proof against Mathlib's real statement, then why `#print axioms` and the statement matter |
 
 ## Running
 
@@ -29,6 +29,22 @@ The page is served from the repository root, so the prelude can be loaded from t
 exports in [`tests/lean`](../tests/lean). The page uses wasm-gc when the browser supports
 the js-string builtins (Chrome 130+, Firefox 134+), and the JS build otherwise. Use
 `?backend=js` or `?backend=wasm` to choose one.
+
+Lesson 9 also loads `web/rh.ndjson.gz` (1.8 MB). It is committed, and is rebuilt with:
+
+```sh
+tutorial/rh/build.sh   # downloads a 47 MB export, writes web/rh.ndjson.gz
+```
+
+That downloads the Comparator challenge export of
+[lsernau/grh-lean](https://github.com/lsernau/grh-lean) (theorem statements with their
+proofs replaced by `sorry`, 355 MB uncompressed) from
+<https://math.mit.edu/~drew/shortgrh/>, and [`rh/extract.py`](rh/extract.py) cuts out
+`RiemannHypothesis`, the two statements the proof's last line uses, and everything they
+mention. Theorems in that closure are kept as axioms of the same type, with their names listed
+in the export's `meta.nael.trusted`, and `#print axioms` reports them separately. That
+leaves 4,875 declarations (12 MB, 1.8 MB gzipped), which the page streams into their own
+environment and checks, in a second or two.
 
 ## Layout
 
@@ -50,10 +66,13 @@ flowchart LR
   exports to load, and `surface.json` pairs surface Lean with its `pp.all` output.
 - [`lean/`](lean): `Surface.lean`, and `gen-surface.py`, which regenerates `web/surface.json`
   with a local `lean` (Init only, a few seconds).
+- [`rh/`](rh): `extract.py`, which cuts the closure of some declarations out of an export,
+  and `build.sh`, which uses it to build `web/rh.ndjson.gz` for lesson 9.
 - [`test.mjs`](test.mjs): checks that every lesson example and exercise solution succeeds
   and that every exercise starter does not. Run `node tutorial/test.mjs` after
   `moon build --target js --release`, or `node tutorial/test.mjs --wasm` (Node 24+) after
-  `moon build --target wasm-gc --release`.
+  `moon build --target wasm-gc --release`. It also checks `web/rh.ndjson.gz`
+  and runs lesson 9's blocks against it.
 
 ## Commands
 

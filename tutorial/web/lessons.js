@@ -130,7 +130,7 @@ of what the kernel does while checking <code>riemannHypothesis</code>:</p>
 <tr><td>6 · Propositions as types</td><td>real proof terms, equality and rewriting, tactics turned into terms</td></tr>
 <tr><td>7 · Quotients and axioms</td><td>how ℝ gets built, and the three axioms</td></tr>
 <tr><td>8 · Elaboration</td><td>how surface Lean becomes what the kernel sees</td></tr>
-<tr><td>9 · Finale</td><td>putting it together: what checking the RH proof means, and how it could go wrong</td></tr>
+<tr><td>9 · Finale</td><td>checking the last line of the RH proof against Mathlib’s real statement, right here, and how it could go wrong</td></tr>
 </table>
 <p>You’ll need some familiarity with programming and types. No prior Lean is assumed, and
 no advanced mathematics: the kernel doesn’t know what ζ is either.</p>` },
@@ -850,9 +850,61 @@ the Explorer tab.</p>` },
 definitionally equal to <code>RiemannHypothesis</code>, unfolding definitions lazily (lesson 4).
 And it has already done the same for every one of the thousands of declarations that this one
 depends on, from <code>Nat</code> and <code>Quot</code> up through ℝ, ℂ and ζ.</p>
-<p>The development itself, and the part of Mathlib it needs, are far too large to load into a
-browser tab. Instead, let’s see why the other two checks Comparator makes matter. Here is a
-“proof” that checks perfectly well:</p>` },
+<h3>Checking the last line, for real</h3>
+<p>The whole proof is too big for a browser tab: the shorter formalisation
+(<a href="https://github.com/lsernau/grh-lean">lsernau/grh-lean</a>, about 76,000 lines, the
+same final line) exports to 204,583 declarations and 5 GB. The <em>statement</em> is much
+smaller. Comparator’s challenge export holds the statements and everything they need, 52,173
+declarations, and from it we cut out <code>RiemannHypothesis</code>, everything it mentions (ℕ,
+ℝ, ℂ, <code>riemannZeta</code>, <code>Complex.re</code>, …), and the two statements that the
+last line uses.</p>
+<p>The button below loads those 4,875 declarations, and this tab’s kernel <strong>checks every
+one of them</strong>, definitions, inductive types, recursors and all. One shortcut makes it fit:
+the <strong>proofs of the theorems are left out</strong>. A statement can mention a theorem (ℝ is
+a quotient, and a quotient needs proofs that its relation behaves), but by proof irrelevance
+(lesson 4) nothing can depend on <em>which</em> proof it is, so only its type is needed. These
+2,252 theorems are loaded as axioms, and <code>#print axioms</code> counts them separately.
+Native nael checks the full challenge export, proofs included, in 21 s.</p>` },
+      { rh: true },
+      { env: 'rh', code: `#check RiemannHypothesis
+#print RiemannHypothesis`,
+        caption: 'Mathlib’s statement, as the kernel sees it: a <code>∀</code> over <code>Complex</code>, with every implicit argument and instance spelled out.' },
+      { html: `
+<p>Now the last line itself. The two lemmas it uses are proved in <code>New/Main.lean</code>,
+which is the 76,000 lines we didn’t load, so here they are axioms, with exactly the types they
+are proved with:</p>` },
+      { env: 'rh', code: `axiom New.grh : DirichletLNonvanishingRightOfHalf
+axiom New.zeta_zeros_on_line : DirichletLNonvanishingRightOfHalf → RiemannZetaZerosOnLine
+theorem riemannHypothesis : RiemannHypothesis := New.zeta_zeros_on_line New.grh
+#print axioms riemannHypothesis` },
+      { html: `
+<p>Look at the types. <code>New.zeta_zeros_on_line New.grh</code> has type
+<code>RiemannZetaZerosOnLine</code>, a definition in the proof’s own <code>Statements.lean</code>,
+not Mathlib’s <code>RiemannHypothesis</code>. The kernel accepted the theorem because the two
+are <em>definitionally equal</em>: lazy δ unfolds both and finds the same <code>∀</code>. Ask it
+directly, and see that the kernel would not accept just any lemma in that place:</p>` },
+      { env: 'rh', code: `#defeq RiemannHypothesis ≡ RiemannZetaZerosOnLine
+axiom New.grh : DirichletLNonvanishingRightOfHalf
+#fails theorem bad : RiemannHypothesis := New.grh` },
+      { env: 'rh', ex: {
+        title: 'The second theorem of Main.lean',
+        prompt: '<code>Main.lean</code> goes on to prove <code>riemannZeta_eq_zero_re : RiemannZetaZerosOnLine</code> directly from <code>riemannHypothesis</code>. Write both, from the axioms above.',
+        starter: `axiom New.grh : DirichletLNonvanishingRightOfHalf
+axiom New.zeta_zeros_on_line : DirichletLNonvanishingRightOfHalf → RiemannZetaZerosOnLine
+theorem riemannHypothesis : RiemannHypothesis := New.zeta_zeros_on_line New.grh
+theorem riemannZeta_eq_zero_re : RiemannZetaZerosOnLine := ?`,
+        check: `#guard riemannZeta_eq_zero_re : RiemannZetaZerosOnLine`,
+        solution: `axiom New.grh : DirichletLNonvanishingRightOfHalf
+axiom New.zeta_zeros_on_line : DirichletLNonvanishingRightOfHalf → RiemannZetaZerosOnLine
+theorem riemannHypothesis : RiemannHypothesis := New.zeta_zeros_on_line New.grh
+theorem riemannZeta_eq_zero_re : RiemannZetaZerosOnLine := riemannHypothesis`,
+        hint: 'The two statements are definitionally equal, so a proof of one is a proof of the other, with no conversion needed.' } },
+      { html: `
+<p>So in this tab, the kernel really did check the last step of the proof against Mathlib’s
+real definitions. What it took on trust is exactly what <code>#print axioms</code> listed: the
+two lemmas, whose 76,000 lines native checkers verify outside the browser, and
+the Mathlib theorems whose proofs we left out.</p>
+<p>That list is the point. Here is a “proof” that checks perfectly well:</p>` },
       { code: `axiom RH : Prop
 axiom riemann : RH
 theorem riemann_hypothesis : RH := riemann` },

@@ -12,6 +12,14 @@ pub fn run(String) -> String
 
 pub fn search(String, Int32) -> String
 
+pub fn select(String) -> Int32
+
+pub fn stream_begin(String) -> Unit
+
+pub fn stream_end() -> String
+
+pub fn stream_feed(String) -> String
+
 // Errors
 
 // Types and methods

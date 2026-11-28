@@ -73,13 +73,99 @@ async function boot() {
   document.querySelectorAll('.run').forEach(b => (b.disabled = false));
 }
 
-function run(src) {
+// Runs src in the environment called envName: 'main' (the prelude) or 'rh'
+// (the statement of the Riemann hypothesis, see loadRH).
+function run(src, envName = 'main') {
   if (!pg) return [{ status: 'error', line: 1, head: '', out: 'the kernel is still loading' }];
+  if (envName === 'rh' && !rh.loaded) return [{ status: 'error', line: 1, head: '', out: 'load the statement of the Riemann hypothesis first (the button above)' }];
   try {
+    pg.select(envName);
     return JSON.parse(pg.run(src));
   } catch (e) {
     return [{ status: 'error', line: 1, head: '', out: `internal error: ${e.message}` }];
+  } finally {
+    pg.select('main');
   }
+}
+
+// The statement of the Riemann hypothesis and everything it mentions, cut out
+// of the Comparator challenge export by tutorial/rh/build.sh, with the proofs
+// of theorems left out. It is streamed into its own environment and checked.
+const rh = { loaded: false, info: null };
+async function loadRH(progress) {
+  const res = await fetch('./rh.ndjson.gz');
+  if (!res.ok) throw new Error('rh.ndjson.gz is missing: run tutorial/rh/build.sh');
+  const total = Number(res.headers.get('content-length')) || 0;
+  let got = 0;
+  let gzip = null;
+  let counted = res.body.pipeThrough(new TransformStream({
+    transform(chunk, ctl) { got += chunk.length; gzip ??= chunk[0] === 0x1f && chunk[1] === 0x8b; ctl.enqueue(chunk); },
+  }));
+  // a server may already have decoded it (Content-Encoding: gzip)
+  const [probe, body] = counted.tee();
+  const first = await probe.getReader().read();
+  if (!first.done && first.value[0] === 0x1f && first.value[1] === 0x8b) counted = body.pipeThrough(new DecompressionStream('gzip'));
+  else counted = body;
+  const reader = counted.pipeThrough(new TextDecoderStream()).getReader();
+  const t0 = performance.now();
+  let started = false, head = '', meta = null;
+  pg.select('rh');
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      let chunk = value;
+      if (!started) {
+        // the meta line lists the theorems whose proofs were left out
+        head += chunk;
+        const nl = head.indexOf('\n');
+        if (nl < 0) continue;
+        meta = JSON.parse(head.slice(0, nl)).meta;
+        pg.stream_begin((meta.nael?.trusted ?? []).join('\n'));
+        started = true;
+        chunk = head;
+      }
+      const err = pg.stream_feed(chunk);
+      if (err) throw new Error(err);
+      progress(got, total);
+      await new Promise(r => setTimeout(r));
+    }
+    const r = JSON.parse(pg.stream_end());
+    if (r.error) throw new Error(r.error);
+    if (r.errors.length) throw new Error(r.errors[0]);
+    rh.loaded = true;
+    rh.info = { ...r, unproved: meta.nael?.trusted?.length ?? 0, bytes: got, ms: Math.round(performance.now() - t0) };
+    return rh.info;
+  } finally {
+    pg.select('main');
+  }
+}
+
+function rhPanel() {
+  const out = h('div', { class: 'rh-status' });
+  const bar = h('progress', { max: 1, value: 0, hidden: true });
+  const done = i => {
+    btn.disabled = true;
+    btn.textContent = '✓ loaded';
+    bar.hidden = true;
+    out.textContent = `${i.added.toLocaleString()} declarations checked in ${(i.ms / 1000).toFixed(1)} s ` +
+      `(${(i.bytes / 1e6).toFixed(1)} MB gzipped), ${i.unproved.toLocaleString()} of them theorems given without their proofs.`;
+  };
+  const btn = h('button', { class: 'primary run', disabled: !pg, onclick: async () => {
+    btn.disabled = true;
+    bar.hidden = false;
+    btn.textContent = 'loading…';
+    try {
+      done(await loadRH((got, total) => { if (total) bar.value = got / total; out.textContent = `${(got / 1e6).toFixed(1)} MB`; }));
+    } catch (e) {
+      btn.disabled = false;
+      btn.textContent = 'Load the statement';
+      bar.hidden = true;
+      out.textContent = `✗ ${e.message}`;
+    }
+  } }, 'Load the statement');
+  if (rh.loaded) done(rh.info);
+  return h('div', { class: 'rh-panel' }, btn, bar, out);
 }
 
 // ---------------------------------------------------------------- output
@@ -181,20 +267,20 @@ function editor(key, initial, { rows, onRun, runLabel = 'Run', extraButtons = []
   return { ta, bar };
 }
 
-function playground(key, code, caption) {
+function playground(key, code, caption, envName) {
   const out = h('div', { class: 'out' });
-  const ed = editor(key, code, { onRun: () => renderResults(out, run(ed.ta.value)) });
+  const ed = editor(key, code, { onRun: () => renderResults(out, run(ed.ta.value, envName)) });
   return h('div', { class: 'play' }, ed.ta, ed.bar, caption ? h('p', { class: 'caption', html: caption }) : null, out);
 }
 
-function exercise(key, ex, onPass) {
+function exercise(key, ex, onPass, envName) {
   const out = h('div', { class: 'out' });
   const badge = h('span', { class: 'badge' }, store.done[key] ? '✓ solved' : 'exercise');
   const box = h('div', { class: `exercise${store.done[key] ? ' solved' : ''}` });
   const check = () => {
     const src = ed.ta.value;
     const firstCheckLine = src.split('\n').length + 1;
-    const results = run(src + '\n' + ex.check);
+    const results = run(src + '\n' + ex.check, envName);
     renderResults(out, results, { firstCheckLine });
     const ok = !/\?/.test(src.replace(/--.*$/gm, '')) && results.length > 0 && results.every(r => r.status === 'ok');
     out.prepend(h('div', { class: `verdict ${ok ? 'pass' : 'fail'}` }, ok ? '✓ Correct, the kernel accepts everything.' : '✗ Not yet: see the messages below.'));
@@ -292,8 +378,9 @@ async function renderLesson() {
   for (const [i, b] of l.blocks.entries()) {
     const key = `${l.id}:${i}`;
     if (b.html) lessonEl.append(h('div', { class: 'prose', html: b.html }));
-    if (b.code !== undefined) lessonEl.append(playground(key, b.code, b.caption));
-    if (b.ex) lessonEl.append(exercise(key, b.ex, renderToc));
+    if (b.rh) lessonEl.append(rhPanel());
+    if (b.code !== undefined) lessonEl.append(playground(key, b.code, b.caption, b.env));
+    if (b.ex) lessonEl.append(exercise(key, b.ex, renderToc, b.env));
     if (b.quiz) lessonEl.append(quiz(key, b.quiz, renderToc));
     if (b.surface) {
       const s = surface.find(x => x.name === b.surface);
