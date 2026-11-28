@@ -779,11 +779,6 @@ let max_expr_chars = 2000
 let max_print_depth = 1000
 
 ///|
-/// How many characters before their first difference two mismatched
-/// expressions are shown from (see `show_mismatch`).
-let mismatch_context = 200
-
-///|
 /// Prints an expression for error messages. Bound variables are shown by the
 /// name of their binder. At most `max_expr_chars` are printed.
 pub impl Show for Expr with fn output(self, out) {
@@ -889,34 +884,4 @@ fn char_boundary(s : String, i : Int32) -> Int32 {
   } else {
     i
   }
-}
-
-///|
-/// Prints two expressions that were expected to be equal. If their printed
-/// forms agree on a long prefix, both are shown from shortly before the first
-/// difference, so that it is visible even when the terms are cut off.
-fn show_mismatch(a : Expr, b : Expr) -> (String, String) {
-  // Compare well beyond what is shown, then show a window of each.
-  let limit = 32 * max_expr_chars
-  let sa = a.render(limit)
-  let sb = b.render(limit)
-  let mut i = 0
-  while i < sa.length() &&
-        i < sb.length() &&
-        sa.code_unit_at(i) == sb.code_unit_at(i) {
-    i += 1
-  }
-  let start = if i > mismatch_context && (i < sa.length() || i < sb.length()) {
-    char_boundary(sa, i - mismatch_context)
-  } else {
-    0
-  }
-  let window = (s : String) => {
-    if start == 0 {
-      truncate(s, max_expr_chars)
-    } else {
-      "…" + truncate(s.clamped_view(start~).to_owned(), max_expr_chars)
-    }
-  }
-  (window(sa), window(sb))
 }

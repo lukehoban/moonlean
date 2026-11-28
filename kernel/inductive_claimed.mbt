@@ -80,8 +80,9 @@ fn Env::check_claimed_recursor(
   }
   let tc = TypeChecker::new(self, rec.level_params)
   if !tc.is_def_eq(claimed.ty, rec.ty) {
-    let (got, expected) = show_mismatch(claimed.ty, rec.ty)
-    fail("recursor \{rec.name} has type\n  \{got}\nexpected\n  \{expected}")
+    fail(
+      "recursor \{rec.name} has type\n  \{claimed.ty}\nexpected\n  \{rec.ty}",
+    )
   }
   for i, rule in r.rules {
     let c = cr.rules[i]

@@ -35,8 +35,7 @@ Unsafe declarations, and declarations of an unknown kind, are not supported: wit
 stop the run with a parse error; with `-k` each is reported as `skipped (unsupported)` and counted
 like a root cause, its dependents fail as its cascades, and the exit status is 1.
 
-Terms in error messages are cut off with `…` after 2,000 characters; in a type mismatch, both
-sides are shown from shortly before where they first differ.
+Terms in error messages are cut off with `…` after 2,000 characters.
 The export is streamed, so it can be any size, and need not be on disk uncompressed (native only):
 `-` reads it from stdin, and a `.zst` file is decompressed through `zstd -dc`:
 
