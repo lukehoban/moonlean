@@ -20,15 +20,8 @@ test "failures are sorted into root causes and cascades" {
   assert_eq(s.fail(4, Single(axiom("g")), "g: unknown constant f"), Some("T"))
   // A constant that never was declared is a root cause.
   assert_eq(s.fail(5, Single(axiom("h")), "h: unknown constant U"), None)
-  // A constant of a declaration that failed only in another -j worker
-  // attributes cascades without being reported here.
-  assert_eq(
-    s.fail(6, Single(axiom("i")), "i: type expected", reported=false),
-    None,
-  )
-  assert_eq(s.fail(7, Single(axiom("j")), "j: unknown constant i"), Some("i"))
   assert_eq(s.lines(), [
-    "root cause: T (2 cascades)", "root cause: h", "checked 5 declarations, 5 failed (2 root causes, 3 cascades)",
+    "root cause: T (2 cascades)", "root cause: h", "checked 6 declarations, 4 failed (2 root causes, 2 cascades)",
   ])
 }
 

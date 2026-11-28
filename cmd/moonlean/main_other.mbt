@@ -1,10 +1,6 @@
 ///|
 fn main {
   let opts = parse_options()
-  if opts.jobs > 1 {
-    eprintln("moonlean: -j is only supported by the native build")
-    @env.exit(2)
-  }
   if opts.path == "-" || opts.path.has_suffix(".zst") {
     eprintln(
       "moonlean: stdin and .zst input are only supported by the native build",

@@ -1,11 +1,7 @@
 import {
   "lukehoban/moonlean/kernel",
   "lukehoban/moonlean/export",
-  "moonbitlang/core/buffer",
-  "moonbitlang/core/cmp",
-  "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/env",
-  "moonbitlang/core/string",
 }
 
 #cfg(not(target="native"))
@@ -28,12 +24,9 @@ options(
   "allow-experimental-packages": true,
   targets: {
     "main_native.mbt": [ "native" ],
-    "main_native_wbtest.mbt": [ "native" ],
     "main_other.mbt": [ "not", "native" ],
     "stack_native.mbt": [ "native" ],
     "stack_other.mbt": [ "not", "native" ],
-    "os_native.mbt": [ "native" ],
-    "os_other.mbt": [ "not", "native" ],
   },
-  "native-stub": [ "stack.c", "fork.c" ],
+  "native-stub": [ "stack.c" ],
 )

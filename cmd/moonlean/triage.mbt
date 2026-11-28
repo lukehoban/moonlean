@@ -1,5 +1,5 @@
 ///|
-/// The outcome of checking an export (or, with -j, one shard of it), with the
+/// The outcome of checking an export, with the
 /// failing declarations sorted into root causes and cascades. A cascade is a
 /// declaration that failed only because it uses a constant of a declaration
 /// that failed before it: it is attributed to the root cause of that
@@ -36,46 +36,33 @@ fn missing_constant(name : String, msg : String) -> String? {
 
 ///|
 /// Records that declaration d, at index i of the export, failed with msg, and
-/// returns its root cause if it is a cascade. A failure that is not reported
-/// here (one that another -j worker reports) only serves to attribute
-/// cascades.
+/// returns its root cause if it is a cascade.
 fn Summary::fail(
   self : Summary,
   i : Int32,
   d : @kernel.Decl,
   msg : String,
-  reported~ : Bool = true,
 ) -> String? {
   let root = missing_constant(d.name(), msg).bind(c => self.root_of.get(c))
   for n in d.constants() {
     self.root_of[n] = root.unwrap_or(d.name())
   }
-  if reported {
-    self.failed += 1
-    match root {
-      Some(r) => self.cascades[r] = self.cascades.get(r).unwrap_or(0) + 1
-      None => self.roots.push((i, d.name()))
-    }
+  self.failed += 1
+  match root {
+    Some(r) => self.cascades[r] = self.cascades.get(r).unwrap_or(0) + 1
+    None => self.roots.push((i, d.name()))
   }
   root
 }
 
 ///|
 /// Records that the unsupported declaration u was skipped, so that the
-/// declarations that use its constants fail as its cascades. As with
-/// Summary::fail, a skip that is not reported only serves to attribute
-/// cascades.
-fn Summary::skip(
-  self : Summary,
-  u : @export.Unsupported,
-  reported~ : Bool = true,
-) -> Unit {
+/// declarations that use its constants fail as its cascades.
+fn Summary::skip(self : Summary, u : @export.Unsupported) -> Unit {
   for n in u.constants {
     self.root_of[n] = u.name
   }
-  if reported {
-    self.skipped.push((self.total, u.name))
-  }
+  self.skipped.push((self.total, u.name))
 }
 
 ///|
@@ -122,20 +109,5 @@ fn Summary::lines(self : Summary) -> Array[String] {
     "checked \{self.total - self.failed} declarations, \{self.failed} failed " +
     "(\{plural(roots, "root cause")}, \{plural(cascades, "cascade")})\{skipped}",
   )
-  lines
-}
-
-///|
-/// The result of one -j worker, as printed for the parent process (see
-/// Summary::merge_line, native only), ending with the line `shard: total failed`.
-fn Summary::shard_lines(self : Summary) -> Array[String] {
-  let lines = self.roots.map(r => "root: \{r.0} \{r.1}")
-  for r in self.skipped {
-    lines.push("skipped: \{r.0} \{r.1}")
-  }
-  for r, c in self.cascades {
-    lines.push("cascades: \{c} \{r}")
-  }
-  lines.push("shard: \{self.total} \{self.failed}")
   lines
 }
