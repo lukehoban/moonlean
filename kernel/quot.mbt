@@ -52,8 +52,7 @@ fn Env::add_quot(
   let expected = quot_type(k, c.level_params)
   let tc = self.check_header(c.name, c.level_params, expected)
   if c.ty != expected && !tc.is_def_eq(c.ty, expected) {
-    let (got, expected) = show_mismatch(c.ty, expected)
-    fail("\{c.name} has type\n  \{got}\nexpected\n  \{expected}")
+    fail("\{c.name} has type\n  \{c.ty}\nexpected\n  \{expected}")
   }
   self.set_const({ ..c, ty: expected, })
 }

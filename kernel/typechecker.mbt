@@ -99,7 +99,6 @@ fn TypeChecker::infer_core(
         self.ensure_sort(self.infer(ty)) |> ignore
         let vt = self.infer(v)
         if !self.is_def_eq(vt, ty) {
-          let (vt, ty) = show_mismatch(vt, ty)
           fail("let value has type \{vt} but is expected to have type \{ty}")
         }
       }

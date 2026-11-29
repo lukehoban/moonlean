@@ -80,19 +80,3 @@ test "expr printing is cut off" {
   let s = nest_apps(100000, cnst("x", [])).render(1000000)
   assert_true(s.has_suffix("…" + ")".repeat(max_print_depth)))
 }
-
-///|
-test "mismatched exprs are shown from their first difference" {
-  let a = nest_apps(900, cnst("x", []))
-  let b = nest_apps(900, cnst("y", []))
-  let (sa, sb) = show_mismatch(a, b)
-  assert_true(sa.has_prefix("…") && sb.has_prefix("…"))
-  // The first difference is in view, mismatch_context characters in.
-  let i = mismatch_context + 1
-  assert_eq(sa.clamped_view(start=i, end=i + 3).to_owned(), "x))")
-  assert_eq(sb.clamped_view(start=i, end=i + 3).to_owned(), "y))")
-  assert_true(sa.length() <= max_expr_chars + 2)
-  // Small terms are shown whole.
-  let (sa, sb) = show_mismatch(cnst("x", []), cnst("y", []))
-  assert_eq((sa, sb), ("x", "y"))
-}

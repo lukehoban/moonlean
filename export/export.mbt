@@ -29,12 +29,13 @@ pub struct Parser {
   priv levels : Array[@kernel.Level?]
   priv exprs : ExprTable
   priv theorems : @hashmap.HashMap[String, Int32] // value ids (drop_proofs)
-  priv tokens : Tokens // for fast_line
+  priv tokens : Tokens // of the current line
   priv carry : Buffer // an unfinished line from the previous chunk
   priv mut line_no : Int32
   priv on_unsupported : ((Unsupported) -> Unit)?
   priv mut unsafe_const : String? // an unsafe constant on the current line
   priv mut in_decl : Bool // a scratch generation was started for a declaration
+  priv drop_proofs : Bool
 }
 
 ///|
@@ -56,7 +57,7 @@ pub fn Parser::new(
   {
     names: [Some("")],
     levels: [Some(Zero)],
-    exprs: ExprTable::new(drop_proofs),
+    exprs: ExprTable::new(),
     theorems: @hashmap.HashMap([]),
     tokens: Tokens::new(),
     carry: Buffer(),
@@ -64,6 +65,7 @@ pub fn Parser::new(
     on_unsupported,
     unsafe_const: None,
     in_decl: false,
+    drop_proofs,
   }
 }
 
@@ -153,32 +155,30 @@ fn Parser::line(
   on_decl : (@kernel.Decl) -> Unit,
 ) -> Unit raise ExportError {
   self.line_no += 1
-  if s == e || self.fast_line(d, s, e) {
+  if s == e {
     return
   }
   let n = self.line_no
-  let line = @utf8.decode(d[s:e]) catch {
-    _ => fail("line \{n}: invalid UTF-8")
-  }
   self.unsafe_const = None
-  defer self.end_decl()
-  let decl = self.parse_line(@json.parse(line, preserve_number_repr=true)) catch {
-    ExportError(msg) => fail("line \{n}: \{msg}")
-    e => fail("line \{n}: \{e}")
-  }
-  if decl is Some(d) {
-    if self.unsafe_const is Some(c) {
-      self.unsupported({
-        line: n,
-        name: d.name(),
-        constants: d.constants(),
-        reason: "\{c} is unsafe: unsafe declarations are not supported",
-      }) catch {
-        ExportError(msg) => fail("line \{n}: \{msg}")
-      }
-    } else {
-      on_decl(d)
+  let decl = self.parse_line(d, s, e) catch {
+    ExportError(msg) => {
+      self.end_decl()
+      fail("line \{n}: \{msg}")
     }
+  }
+  guard decl is Some(d) else { return }
+  defer self.end_decl()
+  if self.unsafe_const is Some(c) {
+    self.unsupported({
+      line: n,
+      name: d.name(),
+      constants: d.constants(),
+      reason: "\{c} is unsafe: unsafe declarations are not supported",
+    }) catch {
+      ExportError(msg) => fail("line \{n}: \{msg}")
+    }
+  } else {
+    on_decl(d)
   }
 }
 
@@ -199,7 +199,7 @@ fn Parser::unsupported(
 /// Only a theorem's value is built in a scratch generation: the other terms
 /// of a declaration are kept by the environment anyway.
 fn Parser::begin_decl(self : Parser) -> Unit {
-  if self.exprs.drop_proofs && !self.in_decl {
+  if self.drop_proofs && !self.in_decl {
     self.in_decl = true
     @kernel.begin_scratch()
   }
@@ -211,71 +211,63 @@ fn Parser::end_decl(self : Parser) -> Unit {
     self.in_decl = false
     @kernel.end_scratch([])
   }
-  if self.exprs.drop_proofs {
-    self.exprs.settle()
-  }
+  self.exprs.settle()
 }
 
 ///|
 /// Each line is an object with an optional id ("in", "il" or "ie") and one
 /// key naming its kind, e.g. `{"ie": 5, "app": {"fn": 3, "arg": 4}}`.
+/// Declarations are returned; the other lines define table entries.
 fn Parser::parse_line(
   self : Parser,
-  j : Json,
+  d : Bytes,
+  s : Int32,
+  e : Int32,
 ) -> @kernel.Decl? raise ExportError {
-  guard j is Object(m) else { fail("expected an object") }
-  let mut id = None
-  let mut kind = None
-  for k, v in m {
-    match k {
-      "in" | "il" | "ie" => id = Some((k, int(v)))
-      _ => kind = Some((k, v))
+  let tk = self.tokens
+  tk.line(d, s, e)
+  if tk.kind[0] != TObj {
+    fail("expected an object")
+  }
+  let mut id = -1
+  let mut kind = -1
+  for k in tk.items(0) {
+    if tk.eq(k, "in") || tk.eq(k, "il") || tk.eq(k, "ie") {
+      id = k
+    } else {
+      kind = k
     }
   }
-  guard kind is Some((k, v)) else { fail("missing line kind") }
-  match id {
-    Some(("in", i)) => set(self.names, i, Some(self.parse_name(k, v)))
-    Some(("il", i)) => set(self.levels, i, Some(self.parse_level(k, v)))
-    Some((_, i)) => self.parse_expr(i, k, v)
-    None =>
-      if k == "meta" {
-        guard at(at(v, "format"), "version") is String(ver) &&
-          ver.has_prefix("3.") else {
-          fail("unsupported export format version")
-        }
-      } else if decl_kinds.contains(k) {
-        return Some(self.parse_decl(k, v))
-      } else {
-        let name = self.name(at(v, "name")) catch { _ => "?" }
-        self.unsupported({
-          line: self.line_no,
-          name,
-          constants: [name],
-          reason: "unknown declaration kind \{k}",
-        })
-      }
+  if kind < 0 {
+    fail("missing line kind")
+  }
+  let k = tk.text(kind)
+  let v = kind + 1
+  if id >= 0 {
+    let i = tk.int(id + 1)
+    match d[tk.start[id] + 1] {
+      b'n' => set(self.names, i, Some(self.parse_name(k, v)))
+      b'l' => set(self.levels, i, Some(self.parse_level(k, v)))
+      _ => self.parse_expr(i, k, v)
+    }
+  } else if k == "meta" {
+    let f = tk.find(v, "format")
+    let ver = if f < 0 { -1 } else { tk.find(f, "version") }
+    guard ver >= 0 && tk.text(ver).has_prefix("3.") else {
+      fail("unsupported export format version")
+    }
+  } else if decl_kinds.contains(k) {
+    return Some(self.parse_decl(k, v))
+  } else {
+    let name = self.name(tk.field(v, "name")) catch { _ => "?" }
+    self.unsupported({
+      line: self.line_no,
+      name,
+      constants: [name],
+      reason: "unknown declaration kind \{k}",
+    })
   }
   None
-}
-
-///|
-/// Field k of object j.
-fn at(j : Json, k : String) -> Json raise ExportError {
-  guard j is Object(m) && m.get(k) is Some(v) else {
-    fail("missing field \{k}")
-  }
-  v
-}
-
-///|
-fn flag(j : Json, k : String) -> Bool raise ExportError {
-  at(j, k) is True
-}
-
-///|
-fn string(j : Json) -> String raise ExportError {
-  guard j is String(s) else { fail("expected a string") }
-  s
 }
 
 ///|
@@ -288,63 +280,71 @@ fn[T] set(tbl : Array[T?], i : Int32, v : T?) -> Unit {
 }
 
 ///|
-fn int(j : Json) -> Int32 raise ExportError {
-  guard j is Number(d, ..) && d == d.to_int().to_double() else {
-    fail("expected an integer, got \{j.stringify()}")
-  }
-  d.to_int()
-}
-
-///|
-fn[T] lookup(tbl : Array[T?], j : Json, what : String) -> T raise ExportError {
-  let i = int(j)
-  guard i >= 0 && i < tbl.length() && tbl[i] is Some(v) else {
+fn[T] lookup(tbl : Array[T?], i : Int32, what : String) -> T raise ExportError {
+  guard i < tbl.length() && tbl[i] is Some(v) else {
     fail("unknown \{what} index \{i}")
   }
   v
 }
 
 ///|
-fn Parser::name(self : Parser, j : Json) -> String raise ExportError {
-  lookup(self.names, j, "name")
+fn Parser::name(self : Parser, t : Int32) -> String raise ExportError {
+  lookup(self.names, self.tokens.int(t), "name")
 }
 
 ///|
-fn Parser::level(self : Parser, j : Json) -> @kernel.Level raise ExportError {
-  lookup(self.levels, j, "level")
+fn Parser::level(self : Parser, t : Int32) -> @kernel.Level raise ExportError {
+  lookup(self.levels, self.tokens.int(t), "level")
 }
 
 ///|
-fn Parser::expr(self : Parser, j : Json) -> @kernel.Expr raise ExportError {
-  self.exprs.get(self.expr_id(j), self.names)
+fn Parser::expr(self : Parser, t : Int32) -> @kernel.Expr raise ExportError {
+  self.exprs.get(self.expr_id(t), self.names)
 }
 
 ///|
 /// A defined expression id.
-fn Parser::expr_id(self : Parser, j : Json) -> Int32 raise ExportError {
-  let i = int(j)
+fn Parser::expr_id(self : Parser, t : Int32) -> Int32 raise ExportError {
+  let i = self.tokens.int(t)
   guard self.exprs.defined(i) else { fail("unknown expression index \{i}") }
   i
 }
 
 ///|
 /// A defined name id.
-fn Parser::name_id(self : Parser, j : Json) -> Int32 raise ExportError {
-  let i = int(j)
-  guard i >= 0 && i < self.names.length() && self.names[i] is Some(_) else {
-    fail("unknown name index \{i}")
-  }
-  i
+fn Parser::name_id(self : Parser, t : Int32) -> Int32 raise ExportError {
+  self.name(t) |> ignore
+  self.tokens.int(t)
+}
+
+///|
+/// Field k of the object at token o, read by f.
+fn[T] Parser::get(
+  self : Parser,
+  o : Int32,
+  k : String,
+  f : (Parser, Int32) -> T raise ExportError,
+) -> T raise ExportError {
+  f(self, self.tokens.field(o, k))
 }
 
 ///|
 fn[T] Parser::list(
   self : Parser,
-  j : Json,
-  f : (Parser, Json) -> T raise ExportError,
+  t : Int32,
+  f : (Parser, Int32) -> T raise ExportError,
 ) -> Array[T] raise ExportError {
-  guard j is Array(xs) else { fail("expected an array") }
-  xs.map(x => f(self, x))
+  self.tokens.items(t).map(u => f(self, u))
+}
+
+///|
+fn Parser::int(self : Parser, t : Int32) -> Int32 raise ExportError {
+  self.tokens.int(t)
+}
+
+///|
+fn Parser::flag(self : Parser, t : Int32) -> Bool raise ExportError {
+  self.tokens.flag(t)
 }
 
 ///|
@@ -360,13 +360,13 @@ fn join(pre : String, s : String) -> String {
 fn Parser::parse_name(
   self : Parser,
   k : String,
-  v : Json,
+  v : Int32,
 ) -> String raise ExportError {
-  let pre = self.name(at(v, "pre"))
+  let pre = self.get(v, "pre", Parser::name)
   match k {
-    "str" => join(pre, string(at(v, "str")))
+    "str" => join(pre, self.tokens.text(self.tokens.field(v, "str")))
     // Numeric components can exceed 32 bits, so use the number's text.
-    "num" if at(v, "i") is Number(_, repr=Some(i)) => join(pre, i)
+    "num" => join(pre, self.tokens.text(self.tokens.field(v, "i")))
     _ => fail("unknown name kind \{k}")
   }
 }
@@ -375,24 +375,20 @@ fn Parser::parse_name(
 fn Parser::parse_level(
   self : Parser,
   k : String,
-  v : Json,
+  v : Int32,
 ) -> @kernel.Level raise ExportError {
-  match (k, v) {
-    ("succ", l) => Succ(self.level(l))
-    ("max", [a, b]) => Max(self.level(a), self.level(b))
-    ("imax", [a, b]) => IMax(self.level(a), self.level(b))
-    ("param", n) => Param(self.name(n))
+  match k {
+    "succ" => Succ(self.level(v))
+    "max" | "imax" if self.tokens.items(v) is [a, b] => {
+      let (a, b) = (self.level(a), self.level(b))
+      if k == "max" {
+        Max(a, b)
+      } else {
+        IMax(a, b)
+      }
+    }
+    "param" => Param(self.name(v))
     _ => fail("unknown level kind \{k}")
-  }
-}
-
-///|
-fn binder_info(j : Json) -> @kernel.BinderInfo {
-  match j {
-    "implicit" => Implicit
-    "strictImplicit" => StrictImplicit
-    "instImplicit" => InstImplicit
-    _ => Default
   }
 }
 
@@ -402,74 +398,93 @@ fn Parser::parse_expr(
   self : Parser,
   i : Int32,
   k : String,
-  v : Json,
+  v : Int32,
 ) -> Unit raise ExportError {
   let t = self.exprs
+  let tk = self.tokens
   let leaf = e => t.set_live(i, e)
   match k {
-    "bvar" => leaf(@kernel.bvar(int(v)))
+    "bvar" => leaf(@kernel.bvar(tk.int(v)))
     "sort" => leaf(@kernel.sort(self.level(v)))
     "const" =>
       leaf(
         @kernel.cnst(
-          self.name(at(v, "name")),
-          self.list(at(v, "us"), Parser::level),
+          self.get(v, "name", Parser::name),
+          self.list(tk.field(v, "us"), Parser::level),
         ),
       )
-    "app" => t.app(i, self.expr_id(at(v, "fn")), self.expr_id(at(v, "arg")))
-    "lam" | "forallE" =>
+    "app" =>
+      t.app(
+        i,
+        self.get(v, "fn", Parser::expr_id),
+        self.get(v, "arg", Parser::expr_id),
+      )
+    "lam" | "forallE" => {
+      let bi = tk.field(v, "binderInfo")
+      let bi : @kernel.BinderInfo = if tk.eq(bi, "implicit") {
+        Implicit
+      } else if tk.eq(bi, "strictImplicit") {
+        StrictImplicit
+      } else if tk.eq(bi, "instImplicit") {
+        InstImplicit
+      } else {
+        Default
+      }
       t.binder(
         i,
         k == "lam",
-        self.name_id(at(v, "name")),
-        self.expr_id(at(v, "type")),
-        self.expr_id(at(v, "body")),
-        binder_info(at(v, "binderInfo")),
-        self.names,
+        self.get(v, "name", Parser::name_id),
+        self.get(v, "type", Parser::expr_id),
+        self.get(v, "body", Parser::expr_id),
+        bi,
       )
+    }
     "letE" =>
       t.let_in(
         i,
-        self.name_id(at(v, "name")),
-        self.expr_id(at(v, "type")),
-        self.expr_id(at(v, "value")),
-        self.expr_id(at(v, "body")),
-        self.names,
+        self.get(v, "name", Parser::name_id),
+        self.get(v, "type", Parser::expr_id),
+        self.get(v, "value", Parser::expr_id),
+        self.get(v, "body", Parser::expr_id),
       )
     "proj" => {
-      let idx = int(at(v, "idx"))
-      if idx < 0 || idx >= 1 << 27 {
+      let idx = self.get(v, "idx", Parser::int)
+      if idx >= 1 << 27 {
         fail("bad projection index \{idx}")
       }
       t.proj(
         i,
-        self.name_id(at(v, "typeName")),
+        self.get(v, "typeName", Parser::name_id),
         idx,
-        self.expr_id(at(v, "struct")),
-        self.names,
+        self.get(v, "struct", Parser::expr_id),
       )
     }
     "natVal" => {
-      let s = string(v)
+      let s = tk.text(v)
       if s.is_empty() || !s.iter().all(c => c >= '0' && c <= '9') {
         fail("bad natural number literal \{s}")
       }
       leaf(@kernel.nat(try! @string.parse_bigint(s)))
     }
-    "strVal" => leaf(@kernel.str(string(v)))
+    "strVal" => leaf(@kernel.str(tk.text(v)))
     // Metadata has no logical meaning; keep only the wrapped expression.
-    "mdata" => t.same_as(i, self.expr_id(at(v, "expr")))
+    "mdata" => t.same_as(i, self.get(v, "expr", Parser::expr_id))
     _ => fail("unknown expression kind \{k}")
   }
 }
 
 ///|
-fn Parser::hints(j : Json) -> @kernel.Hints raise ExportError {
-  match j {
-    "opaque" => OpaqueHint
-    "abbrev" => Abbrev
-    { "regular": h, .. } => Regular(int(h))
-    _ => fail("unknown hints \{j.stringify()}")
+fn Parser::hints(self : Parser, t : Int32) -> @kernel.Hints raise ExportError {
+  let tk = self.tokens
+  let r = tk.find(t, "regular")
+  if tk.eq(t, "opaque") {
+    OpaqueHint
+  } else if tk.eq(t, "abbrev") {
+    Abbrev
+  } else if r >= 0 {
+    Regular(tk.int(r))
+  } else {
+    fail("unknown hints \{tk.raw(t)}")
   }
 }
 
@@ -482,45 +497,54 @@ let decl_kinds : Array[String] = [
 fn Parser::parse_decl(
   self : Parser,
   k : String,
-  c : Json,
+  c : Int32,
 ) -> @kernel.Decl raise ExportError {
+  let tk = self.tokens
   match k {
     "axiom" => Single(self.constant(c, Axiom))
     "def" =>
       Single(
         self.constant(
           c,
-          Defn(self.expr(at(c, "value")), Parser::hints(at(c, "hints"))),
+          Defn(
+            self.get(c, "value", Parser::expr),
+            self.get(c, "hints", Parser::hints),
+          ),
         ),
       )
     "thm" => {
-      let value = self.expr_id(at(c, "value"))
+      let value = self.get(c, "value", Parser::expr_id)
       let thm = self.constant(c, Axiom)
       self.begin_decl()
       let thm = { ..thm, kind: Thm(self.exprs.get(value, self.names)), }
-      if self.exprs.drop_proofs {
+      if self.drop_proofs {
         self.theorems[thm.name] = value
       }
       Single(thm)
     }
-    "opaque" => Single(self.constant(c, Opaque(self.expr(at(c, "value")))))
+    "opaque" =>
+      Single(self.constant(c, Opaque(self.get(c, "value", Parser::expr))))
     "quot" => {
-      let kind : @kernel.QuotKind = match at(c, "kind") {
-        "type" => QuotType
-        "ctor" => QuotMk
-        "lift" => QuotLift
-        "ind" => QuotInd
-        j => fail("unknown quotient kind \{j.stringify()}")
+      let q = tk.field(c, "kind")
+      let kind : @kernel.QuotKind = if tk.eq(q, "type") {
+        QuotType
+      } else if tk.eq(q, "ctor") {
+        QuotMk
+      } else if tk.eq(q, "lift") {
+        QuotLift
+      } else if tk.eq(q, "ind") {
+        QuotInd
+      } else {
+        fail("unknown quotient kind \{tk.raw(q)}")
       }
       Single(self.constant(c, Quot(kind)))
     }
-    "inductive" =>
+    _ =>
       Inductive(
-        self.list(at(c, "types"), Parser::inductive_type),
-        self.list(at(c, "ctors"), Parser::ctor),
-        self.list(at(c, "recs"), Parser::recursor),
+        self.list(tk.field(c, "types"), Parser::inductive_type),
+        self.list(tk.field(c, "ctors"), Parser::ctor),
+        self.list(tk.field(c, "recs"), Parser::recursor),
       )
-    _ => fail("unknown line kind \{k}")
   }
 }
 
@@ -528,39 +552,48 @@ fn Parser::parse_decl(
 /// The fields shared by every constant: name, levelParams and type.
 fn Parser::constant(
   self : Parser,
-  c : Json,
+  c : Int32,
   kind : @kernel.ConstKind,
 ) -> @kernel.ConstantInfo raise ExportError {
-  let name = self.name(at(c, "name"))
-  if c is Object(m) &&
-    (m.get("isUnsafe") is Some(True) || m.get("safety") is Some("unsafe")) &&
+  let tk = self.tokens
+  let name = self.get(c, "name", Parser::name)
+  let unsafe_ = tk.find(c, "isUnsafe")
+  let safety = tk.find(c, "safety")
+  if (
+      (unsafe_ >= 0 && tk.flag(unsafe_)) ||
+      (safety >= 0 && tk.eq(safety, "unsafe"))
+    ) &&
     self.unsafe_const is None {
     self.unsafe_const = Some(name)
   }
-  let lps = at(c, "levelParams")
-  let t = at(c, "type")
-  { name, level_params: self.list(lps, Parser::name), ty: self.expr(t), kind, }
+  {
+    name,
+    level_params: self.list(tk.field(c, "levelParams"), Parser::name),
+    ty: self.get(c, "type", Parser::expr),
+    kind,
+  }
 }
 
 ///|
 fn Parser::inductive_type(
   self : Parser,
-  c : Json,
+  c : Int32,
 ) -> @kernel.ConstantInfo raise ExportError {
+  let all = self.tokens.find(c, "all")
   self.constant(
     c,
     Induct({
-      num_params: int(at(c, "numParams")),
-      num_indices: int(at(c, "numIndices")),
-      all: if c is Object(m) && m.get("all") is Some(all) {
+      num_params: self.get(c, "numParams", Parser::int),
+      num_indices: self.get(c, "numIndices", Parser::int),
+      all: if all >= 0 {
         self.list(all, Parser::name)
       } else {
         []
       },
-      ctors: self.list(at(c, "ctors"), Parser::name),
-      num_nested: int(at(c, "numNested")),
-      is_rec: flag(c, "isRec"),
-      is_reflexive: flag(c, "isReflexive"),
+      ctors: self.list(self.tokens.field(c, "ctors"), Parser::name),
+      num_nested: self.get(c, "numNested", Parser::int),
+      is_rec: self.get(c, "isRec", Parser::flag),
+      is_reflexive: self.get(c, "isReflexive", Parser::flag),
     }),
   )
 }
@@ -568,15 +601,15 @@ fn Parser::inductive_type(
 ///|
 fn Parser::ctor(
   self : Parser,
-  c : Json,
+  c : Int32,
 ) -> @kernel.ConstantInfo raise ExportError {
   self.constant(
     c,
     Ctor({
-      induct: self.name(at(c, "induct")),
-      idx: int(at(c, "cidx")),
-      num_params: int(at(c, "numParams")),
-      num_fields: int(at(c, "numFields")),
+      induct: self.get(c, "induct", Parser::name),
+      idx: self.get(c, "cidx", Parser::int),
+      num_params: self.get(c, "numParams", Parser::int),
+      num_fields: self.get(c, "numFields", Parser::int),
     }),
   )
 }
@@ -584,9 +617,10 @@ fn Parser::ctor(
 ///|
 fn Parser::recursor(
   self : Parser,
-  c : Json,
+  c : Int32,
 ) -> @kernel.ConstantInfo raise ExportError {
-  let induct = if c is Object(m) && m.get("all") is Some([n, ..]) {
+  let all = self.tokens.find(c, "all")
+  let induct = if all >= 0 && self.tokens.items(all) is [n, ..] {
     self.name(n)
   } else {
     ""
@@ -595,21 +629,21 @@ fn Parser::recursor(
     c,
     Rec({
       induct,
-      num_params: int(at(c, "numParams")),
-      num_indices: int(at(c, "numIndices")),
-      num_motives: int(at(c, "numMotives")),
-      num_minors: int(at(c, "numMinors")),
-      rules: self.list(at(c, "rules"), Parser::rule),
-      k: flag(c, "k"),
+      num_params: self.get(c, "numParams", Parser::int),
+      num_indices: self.get(c, "numIndices", Parser::int),
+      num_motives: self.get(c, "numMotives", Parser::int),
+      num_minors: self.get(c, "numMinors", Parser::int),
+      rules: self.list(self.tokens.field(c, "rules"), Parser::rule),
+      k: self.get(c, "k", Parser::flag),
     }),
   )
 }
 
 ///|
-fn Parser::rule(self : Parser, r : Json) -> @kernel.RecRule raise ExportError {
+fn Parser::rule(self : Parser, r : Int32) -> @kernel.RecRule raise ExportError {
   {
-    ctor: self.name(at(r, "ctor")),
-    num_fields: int(at(r, "nfields")),
-    rhs: self.expr(at(r, "rhs")),
+    ctor: self.get(r, "ctor", Parser::name),
+    num_fields: self.get(r, "nfields", Parser::int),
+    rhs: self.get(r, "rhs", Parser::expr),
   }
 }

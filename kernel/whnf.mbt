@@ -25,11 +25,17 @@ fn TypeChecker::whnf_core(
   }
   let r = match e.node {
     Let(_, _, v, body) => self.whnf_core(instantiate(body, v), cheap_proj~)
-    Proj(_, idx, s) =>
-      match self.reduce_proj(idx, s, cheap_proj~) {
+    Proj(_, idx, s) => {
+      let s = if cheap_proj {
+        self.whnf_core(s, cheap_proj~)
+      } else {
+        self.whnf(s)
+      }
+      match self.proj_field(s, idx) {
         Some(v) => self.whnf_core(v, cheap_proj~)
         None => e
       }
+    }
     _ => {
       let (f0, args) = e.app_args()
       let f = self.whnf_core(f0, cheap_proj~)
@@ -96,30 +102,6 @@ fn TypeChecker::unfold_definition(self : TypeChecker, e : Expr) -> Expr? {
   guard self.delta_info(e) is Some(info) else { return None }
   let (c, args) = e.app_args()
   Some(mk_apps(self.env.instantiate(info, c, true), args))
-}
-
-///|
-/// Reduces `(C params fields).idx` to the field.
-fn TypeChecker::reduce_proj(
-  self : TypeChecker,
-  idx : Int32,
-  s : Expr,
-  cheap_proj~ : Bool = false,
-) -> Expr? raise KernelError {
-  let s = if cheap_proj {
-    self.whnf_core(s, cheap_proj=true)
-  } else {
-    self.whnf(s)
-  }
-  let s = match s {
-    { node: StrLit(lit), .. } => self.whnf(str_lit_to_ctor(lit))
-    s => s
-  }
-  let (c, args) = s.app_args()
-  guard c.node is Const(n, _) && self.env.get(n) is Some({ kind: Ctor(cv), .. }) else {
-    return None
-  }
-  args.get(cv.num_params + idx)
 }
 
 ///|

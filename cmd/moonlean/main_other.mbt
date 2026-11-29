@@ -1,10 +1,6 @@
 ///|
 fn main {
   let opts = parse_options()
-  if opts.jobs > 1 {
-    eprintln("moonlean: -j is only supported by the native build")
-    @env.exit(2)
-  }
   if opts.path == "-" || opts.path.has_suffix(".zst") {
     eprintln(
       "moonlean: stdin and .zst input are only supported by the native build",
@@ -22,4 +18,14 @@ fn main {
   }
   c.feed(text, text.length())
   report(c.finish())
+}
+
+///|
+/// Env::max_depth: the default for this target's stack.
+let max_depth : Int32 = @kernel.default_max_depth
+
+///|
+/// Runs f (native: on a thread with a large stack).
+fn on_stack(f : () -> Unit) -> Unit {
+  f()
 }

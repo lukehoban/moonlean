@@ -1,10 +1,9 @@
 // The expression table: the expression with each id of the export.
 //
-// By default every expression is built (interned) as soon as its line is
-// read, and kept. With `drop_proofs`, compound expressions (applications,
-// binders, lets, projections) are only recorded, compactly, as their kind and
-// the ids of their parts. A declaration's terms are built when its line is
-// read, in a scratch generation of the intern table (see
+// Compound expressions (applications, binders, lets, projections) are only
+// recorded, compactly, as their kind and the ids of their parts, and built
+// when a declaration's line is read. With `drop_proofs`, a theorem's value is
+// built in a scratch generation of the intern table (see
 // `@kernel.begin_scratch`) that ends once the declaration has been added:
 // the terms the environment keeps (types, definitions) become permanent and
 // are kept here by id; the others (theorem values, which `Env` drops) are
@@ -99,7 +98,6 @@ const Undefined = -2147483648
 
 ///|
 priv struct ExprTable {
-  drop_proofs : Bool
   // Per id: Undefined, -(i + 1) for live[i], or the first unit of its record.
   slots : Chunked[Int32]
   live : Chunked[@kernel.Expr?]
@@ -116,9 +114,8 @@ priv struct ExprTable {
 }
 
 ///|
-fn ExprTable::new(drop_proofs : Bool) -> ExprTable {
+fn ExprTable::new() -> ExprTable {
   {
-    drop_proofs,
     slots: Chunked::new(Undefined),
     live: Chunked::new(None),
     w0: Chunked::new(0),
@@ -148,14 +145,11 @@ fn ExprTable::unit(self : ExprTable, a : Int32, b : Int32, c : Int32) -> Unit {
   self.w0.push(a)
   self.w1.push(b)
   self.w2.push(c)
-  if self.drop_proofs {
-    self.recent.push(None)
-  }
+  self.recent.push(None)
 }
 
 ///|
-/// Defines id by a record (when dropping proofs) or as the expression built
-/// by mk from the expressions of the record's ids.
+/// Defines id by a record of its kind and the ids of its parts.
 fn ExprTable::record(
   self : ExprTable,
   id : Int32,
@@ -163,12 +157,7 @@ fn ExprTable::record(
   w1 : Int32,
   w2 : Int32,
   extra? : (Int32, Int32),
-  names~ : Array[String?],
 ) -> Unit {
-  if !self.drop_proofs {
-    self.set_live(id, self.build(w0, w1, w2, extra, names))
-    return
-  }
   let first = self.w0.len
   self.unit(w0, w1, w2)
   if extra is Some((a, b)) {
@@ -180,7 +169,7 @@ fn ExprTable::record(
 
 ///|
 fn ExprTable::app(self : ExprTable, id : Int32, f : Int32, a : Int32) -> Unit {
-  self.record(id, KApp, f, a, names=[])
+  self.record(id, KApp, f, a)
 }
 
 ///|
@@ -192,7 +181,6 @@ fn ExprTable::binder(
   ty : Int32,
   body : Int32,
   bi : @kernel.BinderInfo,
-  names : Array[String?],
 ) -> Unit {
   let bi = match bi {
     Default => 0
@@ -202,10 +190,10 @@ fn ExprTable::binder(
   }
   if name < NarrowNames {
     let k = if lam { KLam } else { KPi }
-    self.record(id, k | (bi << 4) | (name << 6), ty, body, names~)
+    self.record(id, k | (bi << 4) | (name << 6), ty, body)
   } else {
     let k = if lam { KLamWide } else { KPiWide }
-    self.record(id, k | (bi << 4), ty, body, extra=(name, 0), names~)
+    self.record(id, k | (bi << 4), ty, body, extra=(name, 0))
   }
 }
 
@@ -217,9 +205,8 @@ fn ExprTable::let_in(
   ty : Int32,
   val : Int32,
   body : Int32,
-  names : Array[String?],
 ) -> Unit {
-  self.record(id, KLet, ty, val, extra=(name, body), names~)
+  self.record(id, KLet, ty, val, extra=(name, body))
 }
 
 ///|
@@ -229,18 +216,13 @@ fn ExprTable::proj(
   name : Int32,
   idx : Int32,
   s : Int32,
-  names : Array[String?],
 ) -> Unit {
-  self.record(id, KProj | (idx << 4), name, s, names~)
+  self.record(id, KProj | (idx << 4), name, s)
 }
 
 ///|
 fn ExprTable::same_as(self : ExprTable, id : Int32, target : Int32) -> Unit {
-  if self.drop_proofs {
-    self.record(id, KAlias, target, 0, names=[])
-  } else {
-    self.slots.set(id, self.slots.get(target))
-  }
+  self.record(id, KAlias, target, 0)
 }
 
 ///|

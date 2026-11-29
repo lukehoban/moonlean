@@ -127,25 +127,14 @@ fn ConstantInfo::rank(self : ConstantInfo) -> Int32 {
 
 ///|
 pub struct Env {
-  consts : @hashmap.HashMap[String, Entry]
+  consts : @hashmap.HashMap[String, ConstantInfo]
   // Types (false) and values (true) of constants instantiated at particular
   // universe levels. Const nodes are hash-consed, so the node identifies them.
   inst_cache : @hashmap.HashMap[(Expr, Bool), Expr]
   added : Array[String] // constants added by the current declaration
   max_depth : Int32 // see TypeChecker::enter
-  // Declarations are numbered in the order they are added (see `check`).
-  mut count : Int32 // declarations added so far
-  mut pos : Int32 // the number of the declaration being added or checked
-  mut limit : Int32 // constants of declarations numbered limit or later are hidden
   // Gets back the value of a theorem dropped after checking, if set.
   mut theorem_value : ((String) -> Expr)?
-}
-
-///|
-/// A constant and the number of the declaration that added it.
-struct Entry {
-  info : ConstantInfo
-  pos : Int32
 }
 
 ///|
@@ -162,9 +151,6 @@ pub fn Env::new(max_depth~ : Int32 = default_max_depth) -> Env {
     inst_cache: @hashmap.HashMap([]),
     added: [],
     max_depth,
-    count: 0,
-    pos: 0,
-    limit: 2147483647,
     theorem_value: None,
   }
 }
@@ -192,15 +178,12 @@ fn Env::stored(self : Env, c : ConstantInfo) -> ConstantInfo {
 
 ///|
 pub fn Env::get(self : Env, n : String) -> ConstantInfo? {
-  match self.consts.get(n) {
-    Some(e) if e.pos < self.limit => Some(e.info)
-    _ => None
-  }
+  self.consts.get(n)
 }
 
 ///|
 fn Env::set_const(self : Env, c : ConstantInfo) -> Unit {
-  self.consts[c.name] = { info: self.stored(c), pos: self.pos, }
+  self.consts[c.name] = self.stored(c)
   self.added.push(c.name)
 }
 
@@ -217,29 +200,6 @@ fn ConstantInfo::exprs(self : ConstantInfo) -> Array[Expr] {
     _ => ()
   }
   es
-}
-
-///|
-/// A constant that the type or value of this one refers to and satisfies
-/// pred, if any.
-pub fn ConstantInfo::mentions(
-  self : ConstantInfo,
-  pred : (String) -> Bool,
-) -> String? {
-  let mut found = None
-  for e in self.exprs() {
-    if e.any(e => {
-        if e.node is Const(n, _) && pred(n) {
-          found = Some(n)
-          true
-        } else {
-          false
-        }
-      }) {
-      break
-    }
-  }
-  found
 }
 
 ///|
@@ -289,34 +249,6 @@ fn[T] fail(msg : String) -> T raise KernelError {
 /// dropped afterwards, except for the terms of the constants that were added;
 /// caches that may refer to scratch terms are cleared with it.
 pub fn Env::add(self : Env, d : Decl) -> Unit raise KernelError {
-  self.pos = self.count
-  self.count += 1
-  self.run(d)
-}
-
-///|
-/// The number `add` or `add_trusted` gives the next declaration.
-pub fn Env::next_pos(self : Env) -> Int32 {
-  self.count
-}
-
-///|
-/// Checks declaration d, which was added (unchecked) by `add_trusted` as
-/// declaration number pos, against only the constants added before it, as
-/// `add` would have then. This lets declarations be checked out of order, once
-/// the whole export has been read (see `moonlean -j`).
-pub fn Env::check(self : Env, d : Decl, pos : Int32) -> Unit raise KernelError {
-  self.pos = pos
-  self.limit = pos
-  self.inst_cache.clear()
-  defer {
-    self.limit = 2147483647
-  }
-  self.run(d)
-}
-
-///|
-fn Env::run(self : Env, d : Decl) -> Unit raise KernelError {
   self.in_scratch(d, () => self.add_decl(d))
 }
 
@@ -346,24 +278,6 @@ fn Env::in_scratch(
   end_scratch(roots)
   if error is Some(msg) {
     raise KernelError("\{d.name()}: \{msg}")
-  }
-}
-
-///|
-/// Adds a declaration without checking its type and value, which may be
-/// checked later with `check` (as by `moonlean -j`, in other processes). Only axioms, definitions, theorems and opaques are trusted: they are added
-/// exactly as `add` would add them. Inductives (whose constants are generated)
-/// and quotients are cheap to check and always go through `add`.
-pub fn Env::add_trusted(self : Env, d : Decl) -> Unit raise KernelError {
-  match d {
-    Single({ kind: Quot(_), .. }) | Inductive(_, _, _) => self.add(d)
-    Single(c) => {
-      self.check_fresh(c.name) catch {
-        KernelError(msg) => raise KernelError("\{c.name}: \{msg}")
-      }
-      self.consts[c.name] = { info: c, pos: self.count, }
-      self.count += 1
-    }
   }
 }
 
@@ -427,7 +341,6 @@ fn Env::check_value(
   let tc = TypeChecker::new(self, lps)
   let vt = tc.infer(value)
   if !tc.is_def_eq(vt, ty) {
-    let (vt, ty) = show_mismatch(vt, ty)
     fail("value has type\n  \{vt}\nbut is expected to have type\n  \{ty}")
   }
 }
