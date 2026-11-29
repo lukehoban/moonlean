@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MoonLean · Independent Lean 4 Kernel in 4,700 Lines of MoonBit</title>
+  <meta name="description" content="MoonLean is an independent Lean 4 kernel written in 4,700 lines of MoonBit. Verify lean4export .ndjson / .ndjson.gz files directly in your browser via WebAssembly (wasm-gc), or check all 691,128 declarations of Mathlib natively.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="MoonLean · Independent Lean 4 Kernel in WebAssembly">
+  <meta property="og:description" content="Drop any lean4export .ndjson / .ndjson.gz proof export to kernel-check it from scratch in WebAssembly—or inspect how MoonLean checks Mathlib and the 204,583-declaration Riemann Hypothesis proof.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="MoonLean · Independent Lean 4 Kernel in WebAssembly">
+  <meta name="twitter:description" content="4,700 lines of MoonBit. 264 KB of wasm-gc. Checks Mathlib, the Riemann Hypothesis proof, and any lean4export file in your browser.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230d1117'/><text x='7' y='23' font-family='monospace' font-size='20' font-weight='700' fill='%2358a6ff'>✓</text></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="logo">✓</span>
+        <div>
+          <strong>MoonLean</strong>
+          <span class="sub">independent Lean 4 kernel in MoonBit</span>
+        </div>
+      </div>
+      <nav class="nav">
+        <a href="#verifier">Live Verifier</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a href="#architecture">Architecture</a>
+        <a id="tutorialLink" class="cta-pill" href="../tutorial/web/">How does a 4,700-line checker work? →</a>
+        <a class="gh-link" href="https://github.com/lukehoban/moonlean" target="_blank" rel="noopener">GitHub ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- HERO -->
+    <section class="hero">
+      <div class="hero-badges">
+        <span class="pill accent">4,700 LOC MoonBit</span>
+        <span class="pill">264 KB <code>wasm-gc</code></span>
+        <span class="pill"><code>lean4export</code> 3.x</span>
+        <span id="engineBadge" class="pill status-loading">loading kernel…</span>
+      </div>
+      <h1>Trust the kernel,<br>not the 300,000-line proof search.</h1>
+      <p class="lede">
+        <strong>MoonLean</strong> is a clean-room Lean 4 type checker written in
+        <a href="https://www.moonbitlang.com" target="_blank" rel="noopener">MoonBit</a>.
+        It trusts zero tactics, zero elaborator hints, and zero exported recursors—regenerating every inductive eliminator and checking every proof term from scratch, natively on the CLI or right here in your browser via WebAssembly.
+      </p>
+
+      <div class="stat-strip">
+        <div class="stat-card">
+          <div class="stat-val">4,700</div>
+          <div class="stat-lbl">lines of code (3.2k kernel · 1.2k parser · 0.3k CLI)</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">691,128</div>
+          <div class="stat-lbl">Mathlib declarations verified (22 min · 13 GB peak)</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">204,583</div>
+          <div class="stat-lbl">Riemann Hypothesis proof declarations verified</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">264 KB</div>
+          <div class="stat-lbl">compiled <code>wasm-gc</code> binary running in this tab</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- LIVE DROPZONE VERIFIER -->
+    <section id="verifier" class="section">
+      <div class="section-head">
+        <div>
+          <h2>Live WebAssembly Kernel Verifier</h2>
+          <p>Drop any <code>lean4export</code> file (<code>.ndjson</code> or <code>.ndjson.gz</code>) to stream-parse and verify every declaration locally in your browser—nothing leaves your machine.</p>
+        </div>
+      </div>
+
+      <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop a .ndjson or .ndjson.gz export file to verify">
+        <input id="fileInput" type="file" accept=".ndjson,.gz,.json,.txt" hidden>
+        <div class="dz-icon">⇪</div>
+        <div class="dz-title">Drop a <code>.ndjson</code> or <code>.ndjson.gz</code> export here, or <span class="dz-browse">choose a file</span></div>
+        <div class="dz-sub">Streams directly into MoonLean’s incremental tokenizer &amp; kernel—handles multi-megabyte exports in seconds</div>
+      </div>
+
+      <div class="presets">
+        <span class="presets-label">Or verify a real export right now:</span>
+        <button class="preset-btn featured" data-preset="rh">
+          <span class="p-tag pass">7.4 MB · 15,119 decls</span>
+          <strong>Riemann Hypothesis Spine</strong>
+          <span class="p-desc">31 proved spine theorems + Mathlib <code>ℂ</code> / <code>riemannZeta</code></span>
+        </button>
+        <button class="preset-btn" data-preset="strdecide">
+          <span class="p-tag pass">181 KB · 453 decls</span>
+          <strong><code>by decide</code> &amp; Structure η</strong>
+          <span class="p-desc">Kernel string literals, <code>Decidable</code>, recursive projections</span>
+        </button>
+        <button class="preset-btn" data-preset="nested">
+          <span class="p-tag pass">130 KB · 239 decls</span>
+          <strong>Nested &amp; Mutual Inductives</strong>
+          <span class="p-desc"><code>List Tree</code>, <code>Array (Rose α)</code>, synthesized recursors</span>
+        </button>
+        <button class="preset-btn" data-preset="probes">
+          <span class="p-tag pass">117 KB · 307 decls</span>
+          <strong><code>2 ^ 70000</code> Kernel Probes</strong>
+          <span class="p-desc">Bignum Nat reduction, quotients &amp; RH edge cases</span>
+        </button>
+        <button class="preset-btn danger" data-preset="soundness">
+          <span class="p-tag fail">59 KB · exploit test</span>
+          <strong>Soundness Exploits (<code>-k</code> triage)</strong>
+          <span class="p-desc">Lean 4 CVE/regression exploits (#14576, #14582, #14806) — watch MoonLean catch &amp; triage root causes!</span>
+        </button>
+      </div>
+
+      <!-- Verification Output Panel -->
+      <div id="verifyReport" class="report" hidden>
+        <div id="reportBanner" class="report-banner"></div>
+        <progress id="reportProgress" max="100" value="0" hidden></progress>
+        <div id="reportMetrics" class="report-metrics"></div>
+        <div id="reportTriage" class="report-triage" hidden></div>
+
+        <!-- Post-check Interactive Inspector -->
+        <div id="inspector" class="inspector" hidden>
+          <div class="insp-head">
+            <div>
+              <h3>Inspect Verified Environment</h3>
+              <p>Click a theorem below or run any MoonLean query (<code>#print axioms</code>, <code>#anatomy</code>, <code>#check</code>, <code>#steps</code>) against the environment you just checked.</p>
+            </div>
+            <div class="insp-search-wrap">
+              <input id="declSearch" type="search" placeholder="Search verified declarations (e.g. riemannHypothesis, star_inequality)…">
+              <div id="searchDropdown" class="search-dropdown" hidden></div>
+            </div>
+          </div>
+          <div id="quickChips" class="quick-chips"></div>
+          <div class="query-box">
+            <textarea id="queryInput" rows="3" spellcheck="false"></textarea>
+            <div class="query-bar">
+              <button id="runQueryBtn" class="btn-primary">Run Kernel Query</button>
+              <span class="query-hint">Commands: <code>#anatomy c</code> · <code>#print axioms c</code> · <code>#print c</code> · <code>#check e</code> · <code>#defeq a ≡ b</code> · <code>#steps e</code></span>
+            </div>
+          </div>
+          <div id="queryOut" class="query-out"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BENCHMARKS -->
+    <section id="benchmarks" class="section">
+      <div class="section-head">
+        <div>
+          <h2>Scale &amp; Performance</h2>
+          <p>One MoonBit codebase compiles to native machine code for multi-gigabyte libraries and to <code>wasm-gc</code> for instant in-browser verification.</p>
+        </div>
+      </div>
+
+      <div class="bench-grid">
+        <div class="card">
+          <h3>Corpus Verification Benchmarks</h3>
+          <table class="bench-table">
+            <thead>
+              <tr>
+                <th>Export Corpus</th>
+                <th class="num">Declarations</th>
+                <th class="num">Export Size</th>
+                <th>Target</th>
+                <th class="num">Check Time</th>
+                <th class="num">Peak RAM</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Prelude + Core Probes</strong><span class="td-sub">8 Lean test suites (inductives, quotients, η)</span></td>
+                <td class="num">507</td>
+                <td class="num">324 KB <span class="muted">gz</span></td>
+                <td><span class="tag wasm">wasm-gc</span></td>
+                <td class="num highlight">~1.6 s</td>
+                <td class="num">&lt; 40 MB</td>
+              </tr>
+              <tr>
+                <td><strong>Riemann Hypothesis Spine</strong><span class="td-sub">31 proved spine theorems + Mathlib <code>ℂ</code> / <code>ζ(s)</code></span></td>
+                <td class="num">15,119</td>
+                <td class="num">7.4 MB <span class="muted">gz</span></td>
+                <td><span class="tag wasm">wasm-gc</span></td>
+                <td class="num highlight">~5.7 s</td>
+                <td class="num">~190 MB</td>
+              </tr>
+              <tr>
+                <td><strong>Lean 4 <code>Init</code></strong><span class="td-sub">Complete standard prelude &amp; tactic core</span></td>
+                <td class="num">58,547</td>
+                <td class="num">~240 MB</td>
+                <td><span class="tag native">native</span></td>
+                <td class="num">~30 s</td>
+                <td class="num">0.5 GB</td>
+              </tr>
+              <tr>
+                <td><strong>Full Mathlib4</strong><span class="td-sub">Entire Lean community mathematics library</span></td>
+                <td class="num">691,128</td>
+                <td class="num">~4.6 GB</td>
+                <td><span class="tag native">native</span></td>
+                <td class="num">~22 min</td>
+                <td class="num">13 GB</td>
+              </tr>
+              <tr>
+                <td><strong>Full <code>grh-lean</code> (RH Proof)</strong><span class="td-sub">Every lemma &amp; analytic endgame proof term</span></td>
+                <td class="num">204,583</td>
+                <td class="num">5.17 GB</td>
+                <td><span class="tag native">native</span></td>
+                <td class="num">~33 min</td>
+                <td class="num">20 GB</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <h3>Codebase Size Comparison</h3>
+          <p class="card-sub">Smaller trusted computing base (TCB) means fewer places for soundness bugs to hide.</p>
+          <div class="loc-bars">
+            <div class="loc-row">
+              <div class="loc-meta">
+                <strong>MoonLean (MoonBit)</strong>
+                <span>4,700 LOC total (3,200 kernel)</span>
+              </div>
+              <div class="loc-track">
+                <div class="loc-fill accent" style="width: 65%">
+                  <span>kernel 3.2k · export 1.2k · CLI 0.3k</span>
+                </div>
+              </div>
+            </div>
+            <div class="loc-row">
+              <div class="loc-meta">
+                <strong>Lean 4 C++ Kernel (<code>src/kernel</code>)</strong>
+                <span>~6,300 LOC (excluding external export parser)</span>
+              </div>
+              <div class="loc-track">
+                <div class="loc-fill" style="width: 87.5%"></div>
+              </div>
+            </div>
+            <div class="loc-row">
+              <div class="loc-meta">
+                <strong>nanoda_lib (Rust)</strong>
+                <span>~7,200 LOC</span>
+              </div>
+              <div class="loc-track">
+                <div class="loc-fill" style="width: 100%"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="cli-snippet">
+            <div class="cli-label">Run natively from the command line:</div>
+            <pre><code>$ moon build --target native --release
+$ lean4export Mathlib | moonlean -k -
+$ moonlean -k compact-solution.ndjson.zst</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ARCHITECTURE -->
+    <section id="architecture" class="section">
+      <div class="section-head">
+        <div>
+          <h2>How MoonLean Stays Small &amp; Fast</h2>
+          <p>Six engineering choices keep MoonLean under 5,000 lines while checking multi-gigabyte exports in bounded memory.</p>
+        </div>
+      </div>
+
+      <div class="arch-grid">
+        <div class="arch-card">
+          <h3>1. Generational Hash-Consed DAGs</h3>
+          <p>Every <code>Expr</code> is interned so pointer/ID equality is structural equality and <code>whnf</code>/<code>defeq</code> caches hit in <em>O(1)</em>. Scratch expressions allocated while checking one theorem live in a scratch generation and are discarded immediately after the declaration passes.</p>
+        </div>
+        <div class="arch-card">
+          <h3>2. Stream-and-Drop Proof Memory</h3>
+          <p>By proof irrelevance, a theorem’s proof body never unfolds during later checks. Native MoonLean streams NDJSON line-by-line, checks each theorem, frees its live <code>Expr</code> graph, and keeps only 12-byte compact records.</p>
+        </div>
+        <div class="arch-card">
+          <h3>3. Zero Trusted Recursors</h3>
+          <p><code>lean4export</code> writes out recursor types and ι-reduction rules, but MoonLean never trusts them: it synthesizes every recursor (including mutual and nested inductives like <code>Lean.Syntax</code>) from first principles and verifies exact agreement.</p>
+        </div>
+        <div class="arch-card">
+          <h3>4. Lazy δ &amp; Structure η</h3>
+          <p>Unfolding definitions eagerly blows up on Mathlib typeclass towers. MoonLean implements height-guided lazy δ reduction, smart Nat literal overrides, quotient ι-reduction, and recursive structure projection η.</p>
+        </div>
+        <div class="arch-card">
+          <h3>5. Root-Cause vs Cascade Triage (<code>-k</code>)</h3>
+          <p>When checking an experimental export with <code>-k</code>, one broken lemma can trigger thousands of downstream “unknown constant” errors. MoonLean tracks failure provenance and reports only true root causes with cascade counts.</p>
+        </div>
+        <div class="arch-card">
+          <h3>6. Single Source → Native, <code>wasm-gc</code>, JS</h3>
+          <p>Written in pure MoonBit with zero C FFI inside the kernel or parser, MoonLean compiles to native binaries for full-Mathlib runs and a 264 KB <code>wasm-gc</code> module with JS-string builtins for browsers.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- CALLOUT TO /LEANKERNEL -->
+    <section class="cta-banner">
+      <div>
+        <span class="pill accent">Interactive Course</span>
+        <h2>How does a 4,000-line checker verify the Riemann Hypothesis?</h2>
+        <p>
+          Walk through all 10 kernel concepts interactively—from de Bruijn indices, <code>imax</code>, and lazy δ to inductive recursors, quotients, and the 5-layer proof spine of Alpöge’s Riemann Hypothesis formalization—with live MoonLean editors in every section.
+        </p>
+      </div>
+      <a id="tutorialBannerBtn" class="btn-cta" href="../tutorial/web/">
+        Open Interactive Tutorial →
+        <span>Lean, as the kernel sees it</span>
+      </a>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span><strong>MoonLean</strong> · Apache-2.0 · Built with MoonBit</span>
+      <div class="footer-links">
+        <a id="footerTutorialLink" href="../tutorial/web/">Interactive Kernel Tutorial</a>
+        <a href="https://github.com/lukehoban/moonlean" target="_blank" rel="noopener">GitHub Repository</a>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

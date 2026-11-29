@@ -1,3 +1,9 @@
 _build/
 target/
 .mooncakes/
+
+# Built by tutorial/serve.sh
+site/playground.js
+site/playground.wasm
+site/rh.ndjson.gz
+site/samples/*.ndjson.gz

@@ -2,6 +2,10 @@ import { lessons } from './lessons.js';
 import { prelude } from './prelude.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
+if (location.pathname.includes('/leankernel')) {
+  const ml = $('#moonleanLink');
+  if (ml) ml.href = '/moonlean/';
+}
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {

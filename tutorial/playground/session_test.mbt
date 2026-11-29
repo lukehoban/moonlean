@@ -33,12 +33,9 @@ test "streamed exports load into their own environment" {
     #|{"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":1}}
   inspect(@playground.stream_feed(ndjson[:50].to_owned()), content="")
   inspect(@playground.stream_feed(ndjson[50:].to_owned()), content="")
-  inspect(
-    @playground.stream_end(),
-    content=(
-      #|{"added":2,"skipped":0,"errors":[]}
-    ),
-  )
+  let end_str = @playground.stream_end()
+  inspect(end_str.contains("\"added\":2"), content="true")
+  inspect(end_str.contains("\"errors\":[]"), content="true")
   let out = @playground.run("theorem t : P := lem\n#print axioms t")
   inspect(
     out.contains("depends on axioms: [P]\\nand on 1 theorems"),

@@ -70,13 +70,30 @@ pub fn select(name : String) -> Int32 {
 ///|
 priv struct Stream {
   parser : @export.Parser
+  mut total : Int32
   mut added : Int32
   mut skipped : Int32
+  mut failed : Int32
+  last_decls : Array[String]
   errors : Array[Json]
+  roots : Array[(Int32, String, String)] // (idx, name, error msg)
+  unsupported : Array[(Int32, String, String)] // (idx, name, reason)
+  cascades : Map[String, Int32]
+  root_of : Map[String, String]
 }
 
 ///|
 let stream : Ref[Stream?] = Ref(None)
+
+///|
+fn stream_missing_const(name : String, msg : String) -> String? {
+  let prefix = "\{name}: unknown constant "
+  if msg.has_prefix(prefix) {
+    Some(msg.clamped_view(start=prefix.length()).to_owned())
+  } else {
+    None
+  }
+}
 
 ///|
 /// Starts checking an export and adding it to the prelude in chunks, like
@@ -91,16 +108,33 @@ pub fn stream_begin(unproved_names : String) -> Unit {
       unproved.val.add(n.to_owned())
     }
   }
+  let unsup : Array[(Int32, String, String)] = []
+  let root_of : Map[String, String] = Map([])
+  let parser = @export.Parser::new(on_unsupported=u => {
+    for n in u.constants {
+      root_of[n] = u.name
+    }
+    unsup.push((u.line, u.name, u.reason))
+  })
   stream.val = Some({
-    parser: @export.Parser::new(),
+    parser,
+    total: 0,
     added: 0,
     skipped: 0,
+    failed: 0,
+    last_decls: [],
     errors: [],
+    roots: [],
+    unsupported: unsup,
+    cascades: Map([]),
+    root_of,
   })
 }
 
 ///|
 fn Stream::on_decl(self : Stream, d : @kernel.Decl) -> Unit {
+  let i = self.total
+  self.total += 1
   let e = env.val
   if d.constants().iter().all(n => e.get(n) is Some(_)) {
     self.skipped += 1
@@ -109,10 +143,36 @@ fn Stream::on_decl(self : Stream, d : @kernel.Decl) -> Unit {
   e.add(d) catch {
     @kernel.KernelError(msg) => {
       self.errors.push(Json::string(msg))
+      let root = stream_missing_const(d.name(), msg).bind(c => self.root_of.get(c))
+      for n in d.constants() {
+        self.root_of[n] = root.unwrap_or(d.name())
+      }
+      self.failed += 1
+      match root {
+        Some(r) => self.cascades[r] = self.cascades.get(r).unwrap_or(0) + 1
+        None => self.roots.push((i, d.name(), msg))
+      }
       return
     }
   }
   self.added += 1
+  if !d.name().contains("._") && !d.name().contains(".match_") {
+    self.last_decls.push(d.name())
+    if self.last_decls.length() > 32 {
+      self.last_decls.remove(0) |> ignore
+    }
+  }
+}
+
+///|
+/// Feeds the next chunk of the export to `stream_begin`'s parser. Returns
+/// `ok:<added>:<failed>` on success, or `err:<msg>` on a parse error.
+pub fn stream_feed_stats(chunk : String) -> String {
+  guard stream.val is Some(s) else { return "err:no stream_begin" }
+  s.parser.feed(@utf8.encode(chunk), d => s.on_decl(d)) catch {
+    @export.ExportError(msg) => return "err:\{msg}"
+  }
+  "ok:\{s.added}:\{s.failed}"
 }
 
 ///|
@@ -127,7 +187,7 @@ pub fn stream_feed(chunk : String) -> String {
 }
 
 ///|
-/// Ends the export, and returns `{"added": n, "skipped": n, "errors": [...]}`
+/// Ends the export, and returns `{"added": n, "skipped": n, "errors": [...], "rootCauses": [...], ...}`
 /// or `{"error": msg}`.
 pub fn stream_end() -> String {
   guard stream.val is Some(s) else {
@@ -138,11 +198,76 @@ pub fn stream_end() -> String {
     @export.ExportError(msg) => return ({ "error": msg } : Json).stringify()
   }
   mark_prelude(env.val)
+  let root_causes : Array[Json] = s.roots.map(r => {
+    let (_, name, msg) = r
+    let casc = s.cascades.get(name).unwrap_or(0)
+    ({ "name": name, "error": msg, "cascades": casc.to_double() } : Json)
+  })
+  let unsup_json : Array[Json] = s.unsupported.map(u => {
+    let (_, name, reason) = u
+    let casc = s.cascades.get(name).unwrap_or(0)
+    ({ "name": name, "reason": reason, "cascades": casc.to_double() } : Json)
+  })
+  let cascades = s.failed - s.roots.length()
   (
     {
+      "total": s.total.to_double(),
       "added": s.added.to_double(),
       "skipped": s.skipped.to_double(),
+      "failed": s.failed.to_double(),
+      "cascades": cascades.to_double(),
       "errors": s.errors,
+      "rootCauses": Json::array(root_causes),
+      "unsupported": Json::array(unsup_json),
+      "recent": Json::array(s.last_decls.map(Json::string)),
+    } : Json).stringify()
+}
+
+///|
+/// Summarizes the current environment's constants by declaration kind, axioms,
+/// and notable user theorems/definitions.
+pub fn env_summary() -> String {
+  let e = env.val
+  let counts : Map[String, Int32] = Map([])
+  let axioms : Array[String] = []
+  let theorems : Array[String] = []
+  let defs : Array[String] = []
+  for name, c in e.consts {
+    let k = kind_name(c)
+    counts[k] = counts.get(k).unwrap_or(0) + 1
+    match c.kind {
+      Axiom =>
+        if !unproved.val.contains(name) {
+          axioms.push(name)
+        }
+      Thm(_) | ThmDropped =>
+        if !name.contains("._") && !name.contains(".match_") {
+          theorems.push(name)
+        }
+      Defn(_, _) =>
+        if !name.contains("._") && !name.contains(".match_") && !name.has_prefix("inst") {
+          defs.push(name)
+        }
+      _ => ()
+    }
+  }
+  axioms.sort()
+  theorems.sort()
+  defs.sort()
+  let kjson : Map[String, Json] = Map([])
+  for k, cnt in counts {
+    kjson[k] = Json::number(cnt.to_double())
+  }
+  (
+    {
+      "total": e.consts.length().to_double(),
+      "unproved": unproved.val.length().to_double(),
+      "kinds": Json::object(kjson),
+      "axioms": Json::array(axioms[:@cmp.minimum(50, axioms.length())].iter().map(Json::string).collect()),
+      "axiomCount": axioms.length().to_double(),
+      "theorems": Json::array(theorems[:@cmp.minimum(80, theorems.length())].iter().map(Json::string).collect()),
+      "theoremCount": theorems.length().to_double(),
+      "defs": Json::array(defs[:@cmp.minimum(60, defs.length())].iter().map(Json::string).collect()),
     } : Json).stringify()
 }
 

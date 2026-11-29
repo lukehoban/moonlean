@@ -79,13 +79,12 @@ LEAN_PATH="$(lean --print-libdir)" lean4export Init > /tmp/init.ndjson
 moonlean /tmp/init.ndjson
 ```
 
-## 🎓 Tutorial
+## 🌐 Browser Apps (`wasm-gc`)
 
-[`tutorial/`](tutorial) is an interactive, browser-based tutorial on Lean as the kernel sees it
-(expressions, universes, typing, definitional equality, inductive types, proofs, quotients and
-elaboration), with exercises, quizzes and a live check of the Riemann Hypothesis proof running on
-MoonLean compiled to wasm-gc. Run `tutorial/serve.sh` and open
-<http://localhost:8123/tutorial/web/>.
+Run `./tutorial/serve.sh` to build the 264 KB `wasm-gc` bundle and serve both static web apps locally:
+
+- **[`site/`](site)** (`http://localhost:8123/site/` · target `lukehoban.com/moonlean`): Drop any `.ndjson` / `.ndjson.gz` `lean4export` file into your browser to kernel-check it in WebAssembly with `-k` root-cause triage, post-verification `#anatomy` / `#print axioms` inspection, and benchmark comparisons across `Init`, `Mathlib`, and `grh-lean`.
+- **[`tutorial/web/`](tutorial)** (`http://localhost:8123/tutorial/web/` · target `lukehoban.com/leankernel`): *"Lean, as the kernel sees it"* — a 10-lesson interactive tutorial on Lean 4's trusted type checker with exercises, quizzes, and a live 5-layer check of the Riemann Hypothesis proof spine.
 
 ## 🧱 Layout
 
@@ -93,7 +92,8 @@ MoonLean compiled to wasm-gc. Run `tutorial/serve.sh` and open
   recursors, nested inductives, quotients and interactive queries (`query.mbt`).
 - [`export/`](export): the streaming NDJSON tokenizer and parser.
 - [`cmd/moonlean`](cmd/moonlean): the command-line checker.
-- [`tutorial/`](tutorial): the interactive browser tutorial and wasm-gc playground.
+- [`site/`](site): the drop-in WebAssembly `.ndjson` / `.ndjson.gz` verifier and benchmark showcase.
+- [`tutorial/`](tutorial): the interactive browser tutorial and `wasm-gc` playground.
 
 ## 🚧 Not supported
 
