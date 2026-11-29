@@ -2,8 +2,8 @@
 # Builds the playground (MoonLean compiled to wasm-gc, with a JavaScript build as
 # fallback for browsers without the js-string builtins), packages both standalone
 # static sites:
-#   - tutorial/web/  (interactive tutorial, e.g. lukehoban.com/leankernel)
-#   - site/          (MoonLean drop-in verifier & benchmarks, e.g. lukehoban.com/moonlean)
+#   - tutorial/web/  (interactive tutorial, e.g. lukehoban.com/moonlean/leankernel/)
+#   - site/          (MoonLean drop-in verifier & benchmarks, e.g. lukehoban.com/moonlean/)
 # and serves http://localhost:${PORT:-8123}/.
 set -e
 cd "$(dirname "$0")/.."

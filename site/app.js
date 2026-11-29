@@ -1,24 +1,15 @@
 const $ = s => document.querySelector(s);
 const assetUrl = p => new URL(p, import.meta.url);
 
-// Resolve tutorial link automatically across local repo (/site/ -> ../tutorial/web/),
-// GitHub Pages bundle (/moonlean/ -> ./leankernel/), and top-level lukehoban.com/leankernel/.
+// Resolve tutorial link automatically across local repo (/site/ -> ../tutorial/web/)
+// and the GitHub Pages bundle (lukehoban.com/moonlean/ -> ./leankernel/).
 const setTutorialHref = href => {
   for (const id of ['#tutorialLink', '#tutorialBannerBtn', '#footerTutorialLink']) {
     const el = $(id);
     if (el) el.href = href;
   }
 };
-if (location.pathname.includes('/site/')) {
-  setTutorialHref('../tutorial/web/');
-} else {
-  setTutorialHref('./leankernel/');
-  if (location.hostname.endsWith('lukehoban.com')) {
-    fetch('/leankernel/', { method: 'HEAD' })
-      .then(r => { if (r.ok) setTutorialHref('/leankernel/'); })
-      .catch(() => {});
-  }
-}
+setTutorialHref(location.pathname.includes('/site/') ? '../tutorial/web/' : './leankernel/');
 
 const PRESETS = {
   rh: {

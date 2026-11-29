@@ -25,8 +25,8 @@ tutorial/serve.sh              # builds playground.{js,wasm} + prelude.ndjson.gz
 open http://localhost:8123/tutorial/web/
 ```
 
-To build `tutorial/web/` as a completely self-contained static directory (for example, to
-deploy directly to `lukehoban.com/leankernel` or GitHub Pages with no repository parent paths needed):
+To build `tutorial/web/` as a completely self-contained static directory (or `./tutorial/serve.sh --build-pages _pages`
+for the combined GitHub Pages bundle deployed to `lukehoban.com/moonlean/` and `lukehoban.com/moonlean/leankernel/`):
 
 ```sh
 tutorial/serve.sh --build-only

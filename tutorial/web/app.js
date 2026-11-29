@@ -5,11 +5,7 @@ const $ = (sel, el = document) => el.querySelector(sel);
 const assetUrl = p => new URL(p, import.meta.url);
 {
   const ml = $('#moonleanLink');
-  if (ml) {
-    if (location.pathname.includes('/tutorial/web')) ml.href = '../../site/';
-    else if (location.pathname.startsWith('/leankernel')) ml.href = '/moonlean/';
-    else ml.href = '../';
-  }
+  if (ml) ml.href = location.pathname.includes('/tutorial/web') ? '../../site/' : '../';
 }
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
