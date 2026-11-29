@@ -1,13 +1,23 @@
 const $ = s => document.querySelector(s);
+const assetUrl = p => new URL(p, import.meta.url);
 
-// Resolve tutorial link automatically for both lukehoban.com/moonlean (-> /leankernel/)
-// and local repo serving (/site/ -> ../tutorial/web/).
-const tutorialHref = location.pathname.includes('/moonlean')
-  ? '/leankernel/'
-  : '../tutorial/web/';
-for (const id of ['#tutorialLink', '#tutorialBannerBtn', '#footerTutorialLink']) {
-  const el = $(id);
-  if (el) el.href = tutorialHref;
+// Resolve tutorial link automatically across local repo (/site/ -> ../tutorial/web/),
+// GitHub Pages bundle (/moonlean/ -> ./leankernel/), and top-level lukehoban.com/leankernel/.
+const setTutorialHref = href => {
+  for (const id of ['#tutorialLink', '#tutorialBannerBtn', '#footerTutorialLink']) {
+    const el = $(id);
+    if (el) el.href = href;
+  }
+};
+if (location.pathname.includes('/site/')) {
+  setTutorialHref('../tutorial/web/');
+} else {
+  setTutorialHref('./leankernel/');
+  if (location.hostname.endsWith('lukehoban.com')) {
+    fetch('/leankernel/', { method: 'HEAD' })
+      .then(r => { if (r.ok) setTutorialHref('/leankernel/'); })
+      .catch(() => {});
+  }
 }
 
 const PRESETS = {
@@ -52,7 +62,7 @@ async function loadEngine() {
   const force = new URLSearchParams(location.search).get('backend');
   if (force !== 'js') {
     try {
-      const res = await fetch('./playground.wasm');
+      const res = await fetch(assetUrl('./playground.wasm'));
       if (!res.ok) throw new Error('missing playground.wasm');
       const bytes = await res.arrayBuffer();
       const { instance } = await WebAssembly.instantiate(
@@ -416,7 +426,7 @@ document.querySelectorAll('.preset-btn').forEach(btn => {
     await readyPromise;
     let res = null;
     for (const u of spec.urls) {
-      const r = await fetch(u).catch(() => null);
+      const r = await fetch(assetUrl(u)).catch(() => null);
       if (r && r.ok) { res = r; break; }
     }
     if (!res) {

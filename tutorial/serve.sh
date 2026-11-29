@@ -36,6 +36,24 @@ for src, dst in samples:
 if [ "${1:-}" = "--build-only" ]; then
   exit 0
 fi
+if [ "${1:-}" = "--build-pages" ]; then
+  OUT="${2:-_pages}"
+  rm -rf "$OUT"
+  mkdir -p "$OUT/samples" "$OUT/leankernel" "$OUT/tutorial"
+  cp site/index.html site/style.css site/app.js site/playground.js site/playground.wasm site/rh.ndjson.gz "$OUT/"
+  cp site/samples/*.ndjson.gz "$OUT/samples/"
+  cp -R tutorial/web/* "$OUT/leankernel/"
+  cat > "$OUT/tutorial/index.html" <<'EOF'
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="0; url=../leankernel/">
+<link rel="canonical" href="../leankernel/">
+<title>Redirecting to Lean, as the kernel sees it…</title>
+<a href="../leankernel/">Continue to tutorial →</a>
+EOF
+  : > "$OUT/.nojekyll"
+  exit 0
+fi
 echo "serving tutorial:  http://localhost:${PORT:-8123}/tutorial/web/"
 echo "serving moonlean:  http://localhost:${PORT:-8123}/site/"
 exec python3 -m http.server "${PORT:-8123}"
