@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MoonLean · Independent Lean 4 Kernel in 4,700 Lines of MoonBit</title>
-  <meta name="description" content="MoonLean is an independent Lean 4 kernel written in 4,700 lines of MoonBit. Verify lean4export .ndjson / .ndjson.gz files directly in your browser via WebAssembly (wasm-gc), or check all 691,128 declarations of Mathlib natively.">
+  <title>MoonLean · Lean 4 Kernel in 4,700 Lines of MoonBit</title>
+  <meta name="description" content="MoonLean is a Lean 4 kernel written in 4,700 lines of MoonBit. Verify lean4export .ndjson / .ndjson.gz files directly in your browser via WebAssembly (wasm-gc), or check all 691,128 declarations of Mathlib natively.">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="MoonLean · Independent Lean 4 Kernel in WebAssembly">
+  <meta property="og:title" content="MoonLean · Lean 4 Kernel in WebAssembly">
   <meta property="og:description" content="Drop any lean4export .ndjson / .ndjson.gz proof export to kernel-check it from scratch in WebAssembly—or inspect how MoonLean checks Mathlib and the 204,583-declaration Riemann Hypothesis proof.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="MoonLean · Independent Lean 4 Kernel in WebAssembly">
+  <meta name="twitter:title" content="MoonLean · Lean 4 Kernel in WebAssembly">
   <meta name="twitter:description" content="4,700 lines of MoonBit. 264 KB of wasm-gc. Checks Mathlib, the Riemann Hypothesis proof, and any lean4export file in your browser.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230d1117'/><text x='7' y='23' font-family='monospace' font-size='20' font-weight='700' fill='%2358a6ff'>✓</text></svg>">
   <link rel="stylesheet" href="style.css">
@@ -21,7 +21,7 @@
         <span class="logo">✓</span>
         <div>
           <strong>MoonLean</strong>
-          <span class="sub">independent Lean 4 kernel in MoonBit</span>
+          <span class="sub">Lean 4 kernel in MoonBit</span>
         </div>
       </div>
       <nav class="nav">
@@ -43,11 +43,11 @@
         <span class="pill"><code>lean4export</code> 3.x</span>
         <span id="engineBadge" class="pill status-loading">loading kernel…</span>
       </div>
-      <h1>Trust the kernel,<br>not the 300,000-line proof search.</h1>
+      <h1>MoonLean</h1>
       <p class="lede">
-        <strong>MoonLean</strong> is a clean-room Lean 4 type checker written in
+        A Lean 4 type checker written in 4,700 lines of
         <a href="https://www.moonbitlang.com" target="_blank" rel="noopener">MoonBit</a>.
-        It trusts zero tactics, zero elaborator hints, and zero exported recursors—regenerating every inductive eliminator and checking every proof term from scratch, natively on the CLI or right here in your browser via WebAssembly.
+        It re-checks <code>lean4export</code> declarations from scratch—regenerating every inductive eliminator and verifying every proof term, natively on the CLI or right here in your browser via WebAssembly.
       </p>
 
       <div class="stat-strip">

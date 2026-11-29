@@ -41,7 +41,7 @@ language and verified from scratch by a small, isolated type checker called the
 <p>Only the kernel sits inside the trust boundary. A bug in <code>simp</code>, <code>linarith</code>,
 or an LLM proof generator can fail to <em>find</em> a proof, and can emit a garbage term—but it
 cannot make a false theorem pass, because the kernel re-checks every node. And because the kernel
-is small, it has multiple independent implementations: Lean’s C++ kernel,
+is small, it has multiple implementations in different languages: Lean’s C++ kernel,
 <a href="https://github.com/ammkrn/nanoda_lib" target="_blank" rel="noopener">nanoda</a> in Rust,
 and <strong>MoonLean</strong> in MoonBit—which is running right now in your browser via WebAssembly.</p>
 
@@ -854,19 +854,19 @@ nothing.)</li>
 <li><strong>The axiom footprint (<code>#print axioms</code>):</strong> Does the transitive dependency
 cone contain <em>only</em> <code>propext</code>, <code>Classical.choice</code>, and
 <code>Quot.sound</code>—with no <code>sorryAx</code> or custom axioms?</li>
-<li><strong>The kernel (~4,000 lines of code):</strong> Did independent implementations of
-<code>Expr</code>, <code>Level</code>, <code>infer</code>, <code>is_def_eq</code>, inductives, and
-quotients accept every declaration?</li>
+<li><strong>The kernel (~4,000 lines of code):</strong> Did external Lean kernels
+(<code>Expr</code>, <code>Level</code>, <code>infer</code>, <code>is_def_eq</code>, inductives, and
+quotients) accept every declaration?</li>
 </ol>` },
       { quiz: {
-        q: 'Suppose an AI generates a 500,000-line proof of a Millennium Prize problem using experimental tactics, and two independent Lean kernels accept the export. What must humans still audit?',
+        q: 'Suppose an AI generates a 500,000-line proof of a Millennium Prize problem using experimental tactics, and external Lean kernels accept the export. What must humans still audit?',
         options: [
           'Every tactic call in the 500,000 lines',
           'Only the target theorem statement (and the definitions it mentions) plus that <code>#print axioms</code> lists at most Lean’s three standard axioms',
           'Compiler warnings during elaboration',
           'Nothing at all—any accepted theorem is automatically meaningful'],
         answer: 1,
-        explain: 'Independent kernels guarantee the deductive chain from axioms + definitions to the theorem type. Humans only need to verify that the definitions state the right mathematical question and no extra axioms were assumed.' } },
+        explain: 'External kernels verify the deductive chain from axioms + definitions to the theorem type. Humans only need to verify that the definitions state the right mathematical question and no extra axioms were assumed.' } },
       { html: `
 <div class="callout">
 <strong>Where to explore next:</strong> Switch to the <strong>Explorer</strong> tab above and toggle
