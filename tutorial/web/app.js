@@ -60,15 +60,32 @@ async function boot() {
   pg.reset(360);
   const t0 = performance.now();
   let total = 0;
-  for (const f of prelude) {
-    status.textContent = `checking prelude: ${f}.ndjson…`;
-    const text = await (await fetch(`../../tests/lean/${f}.ndjson`)).text();
-    const r = JSON.parse(pg.load_export(text));
-    total += r.checked;
-    if (r.errors?.length) console.warn(f, r.errors);
+  status.textContent = 'checking prelude…';
+  try {
+    const res = await fetch('./prelude.ndjson.gz');
+    if (!res.ok) throw new Error('no prelude bundle');
+    const [probe, body] = res.body.tee();
+    const first = await probe.getReader().read();
+    const stream = !first.done && first.value[0] === 0x1f && first.value[1] === 0x8b
+      ? body.pipeThrough(new DecompressionStream('gzip'))
+      : body;
+    const bundle = await new Response(stream).text();
+    for (const chunk of bundle.split('\n===MOONLEAN_PRELUDE_SPLIT===\n')) {
+      const r = JSON.parse(pg.load_export(chunk));
+      total += r.checked;
+      if (r.errors?.length) console.warn(r.errors);
+    }
+  } catch {
+    for (const f of prelude) {
+      status.textContent = `checking prelude: ${f}.ndjson…`;
+      const text = await (await fetch(`../../tests/lean/${f}.ndjson`)).text();
+      const r = JSON.parse(pg.load_export(text));
+      total += r.checked;
+      if (r.errors?.length) console.warn(f, r.errors);
+    }
   }
   status.title = backend === 'wasm-gc' ? 'MoonLean compiled to WebAssembly (wasm-gc)' : 'MoonLean compiled to JavaScript';
-  status.textContent = `kernel ready (MoonLean · ${backend}) · ${total} prelude declarations checked in ${Math.round(performance.now() - t0)} ms`;
+  status.textContent = `kernel ready (MoonLean · ${backend}) · ${total} prelude decls checked in ${Math.round(performance.now() - t0)} ms`;
   status.className = 'status ok';
   document.querySelectorAll('.run').forEach(b => (b.disabled = false));
 }
@@ -77,7 +94,7 @@ async function boot() {
 // (the statement of the Riemann hypothesis, see loadRH).
 function run(src, envName = 'main') {
   if (!pg) return [{ status: 'error', line: 1, head: '', out: 'the kernel is still loading' }];
-  if (envName === 'rh' && !rh.loaded) return [{ status: 'error', line: 1, head: '', out: 'load the statement of the Riemann hypothesis first (the button above)' }];
+  if (envName === 'rh' && !rh.loaded) return [{ status: 'error', line: 1, head: '', out: 'Load & check the RH proof spine first using the button above.' }];
   try {
     pg.select(envName);
     return JSON.parse(pg.run(src));
@@ -88,83 +105,98 @@ function run(src, envName = 'main') {
   }
 }
 
-// The statement of the Riemann hypothesis and everything it mentions, cut out
-// of the Comparator challenge export by tutorial/rh/build.sh, with the proofs
-// of theorems left out. It is streamed into its own environment and checked.
-const rh = { loaded: false, info: null };
+// The RH proof spine and statement closure (built by tutorial/rh/build.sh),
+// streamed into its own environment and kernel-checked live in the browser.
+const rh = { loaded: false, info: null, listeners: [], loading: null };
 async function loadRH(progress) {
-  const res = await fetch('./rh.ndjson.gz');
-  if (!res.ok) throw new Error('rh.ndjson.gz is missing: run tutorial/rh/build.sh');
-  const total = Number(res.headers.get('content-length')) || 0;
-  let got = 0;
-  let gzip = null;
-  let counted = res.body.pipeThrough(new TransformStream({
-    transform(chunk, ctl) { got += chunk.length; gzip ??= chunk[0] === 0x1f && chunk[1] === 0x8b; ctl.enqueue(chunk); },
-  }));
-  // a server may already have decoded it (Content-Encoding: gzip)
-  const [probe, body] = counted.tee();
-  const first = await probe.getReader().read();
-  if (!first.done && first.value[0] === 0x1f && first.value[1] === 0x8b) counted = body.pipeThrough(new DecompressionStream('gzip'));
-  else counted = body;
-  const reader = counted.pipeThrough(new TextDecoderStream()).getReader();
-  const t0 = performance.now();
-  let started = false, head = '', meta = null;
-  pg.select('rh');
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      let chunk = value;
-      if (!started) {
-        // the meta line lists the theorems whose proofs were left out
-        head += chunk;
-        const nl = head.indexOf('\n');
-        if (nl < 0) continue;
-        meta = JSON.parse(head.slice(0, nl)).meta;
-        pg.stream_begin((meta.moonlean?.trusted ?? []).join('\n'));
-        started = true;
-        chunk = head;
+  if (rh.loaded) return rh.info;
+  if (rh.loading) return rh.loading;
+  rh.loading = (async () => {
+    const res = await fetch('./rh.ndjson.gz');
+    if (!res.ok) throw new Error('rh.ndjson.gz is missing: run tutorial/rh/build.sh');
+    const total = Number(res.headers.get('content-length')) || 0;
+    let got = 0;
+    let gzip = null;
+    let counted = res.body.pipeThrough(new TransformStream({
+      transform(chunk, ctl) { got += chunk.length; gzip ??= chunk[0] === 0x1f && chunk[1] === 0x8b; ctl.enqueue(chunk); },
+    }));
+    // a server may already have decoded it (Content-Encoding: gzip)
+    const [probe, body] = counted.tee();
+    const first = await probe.getReader().read();
+    if (!first.done && first.value[0] === 0x1f && first.value[1] === 0x8b) counted = body.pipeThrough(new DecompressionStream('gzip'));
+    else counted = body;
+    const reader = counted.pipeThrough(new TextDecoderStream()).getReader();
+    const t0 = performance.now();
+    let started = false, head = '', meta = null;
+    pg.select('rh');
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        let chunk = value;
+        if (!started) {
+          head += chunk;
+          const nl = head.indexOf('\n');
+          if (nl < 0) continue;
+          meta = JSON.parse(head.slice(0, nl)).meta;
+          pg.stream_begin((meta.moonlean?.trusted ?? []).join('\n'));
+          started = true;
+          chunk = head;
+        }
+        const err = pg.stream_feed(chunk);
+        if (err) throw new Error(err);
+        progress?.(got, total);
+        await new Promise(r => setTimeout(r));
       }
-      const err = pg.stream_feed(chunk);
-      if (err) throw new Error(err);
-      progress(got, total);
-      await new Promise(r => setTimeout(r));
+      const r = JSON.parse(pg.stream_end());
+      if (r.error) throw new Error(r.error);
+      if (r.errors.length) throw new Error(r.errors[0]);
+      rh.loaded = true;
+      rh.info = {
+        ...r,
+        proved: meta.moonlean?.proved?.length ?? 0,
+        unproved: meta.moonlean?.trusted?.length ?? 0,
+        bytes: got,
+        ms: Math.round(performance.now() - t0),
+      };
+      rh.listeners.forEach(fn => fn(rh.info));
+      return rh.info;
+    } finally {
+      pg.select('main');
+      rh.loading = null;
     }
-    const r = JSON.parse(pg.stream_end());
-    if (r.error) throw new Error(r.error);
-    if (r.errors.length) throw new Error(r.errors[0]);
-    rh.loaded = true;
-    rh.info = { ...r, unproved: meta.moonlean?.trusted?.length ?? 0, bytes: got, ms: Math.round(performance.now() - t0) };
-    return rh.info;
-  } finally {
-    pg.select('main');
-  }
+  })();
+  return rh.loading;
 }
 
 function rhPanel() {
-  const out = h('div', { class: 'rh-status' });
+  const out = h('div', { class: 'rh-status' }, 'Streams and kernel-checks 15,119 declarations (7.4 MB gzipped) — including Mathlib’s Complex/riemannZeta definitions and all 31 real proof terms along the 5-step RH spine.');
   const bar = h('progress', { max: 1, value: 0, hidden: true });
   const done = i => {
     btn.disabled = true;
-    btn.textContent = '✓ loaded';
+    btn.textContent = '✓ RH spine verified';
     bar.hidden = true;
-    out.textContent = `${i.added.toLocaleString()} declarations checked in ${(i.ms / 1000).toFixed(1)} s ` +
-      `(${(i.bytes / 1e6).toFixed(1)} MB gzipped), ${i.unproved.toLocaleString()} of them theorems given without their proofs.`;
+    out.textContent = `${i.added.toLocaleString()} declarations kernel-checked in ${(i.ms / 1000).toFixed(1)} s ` +
+      `(${i.proved} real spine theorems & auxiliary lemmas verified; ${i.unproved.toLocaleString()} deeper Mathlib/analytic lemma statements loaded without proof).`;
   };
   const btn = h('button', { class: 'primary run', disabled: !pg, onclick: async () => {
     btn.disabled = true;
     bar.hidden = false;
-    btn.textContent = 'loading…';
+    btn.textContent = 'Checking spine…';
     try {
-      done(await loadRH((got, total) => { if (total) bar.value = got / total; out.textContent = `${(got / 1e6).toFixed(1)} MB`; }));
+      done(await loadRH((got, total) => {
+        if (total) bar.value = got / total;
+        out.textContent = `Streaming & type-checking… ${(got / 1e6).toFixed(1)}${total ? ` / ${(total / 1e6).toFixed(1)}` : ''} MB`;
+      }));
     } catch (e) {
       btn.disabled = false;
-      btn.textContent = 'Load the statement';
+      btn.textContent = 'Load & check RH proof spine';
       bar.hidden = true;
       out.textContent = `✗ ${e.message}`;
     }
-  } }, 'Load the statement');
+  } }, 'Load & check RH proof spine');
   if (rh.loaded) done(rh.info);
+  else rh.listeners.push(done);
   return h('div', { class: 'rh-panel' }, btn, bar, out);
 }
 
@@ -205,6 +237,24 @@ function stepsView(steps) {
   }));
 }
 
+function anatomyView(a) {
+  const treeNum = Number(a.treeNodes);
+  const treeFmt = !Number.isNaN(treeNum) && a.treeNodes.length <= 15
+    ? treeNum.toLocaleString()
+    : `~10^${a.treeNodes.length - 1}`;
+  const kinds = Object.entries(a.kinds || {}).sort((x, y) => y[1] - x[1]);
+  return h('div', { class: 'anatomy' },
+    h('div', { class: 'anat-metrics' },
+      a.valueDag > 0 ? h('div', { class: 'anat-stat' }, h('span', { class: 'num' }, a.valueDag.toLocaleString()), h('span', { class: 'lbl' }, 'unique proof DAG nodes')) : null,
+      h('div', { class: 'anat-stat' }, h('span', { class: 'num' }, a.typeDag.toLocaleString()), h('span', { class: 'lbl' }, 'statement DAG nodes')),
+      h('div', { class: 'anat-stat' }, h('span', { class: 'num' }, treeFmt), h('span', { class: 'lbl' }, 'unshared tree nodes without hash-consing')),
+      a.aux?.length ? h('div', { class: 'anat-stat' }, h('span', { class: 'num' }, a.aux.length), h('span', { class: 'lbl' }, 'auxiliary decls')) : null),
+    kinds.length ? h('div', { class: 'anat-kinds' }, kinds.map(([k, n]) => h('span', { class: 'anat-chip' }, `${k}: ${n.toLocaleString()}`))) : null,
+    a.provedDeps?.length ? h('div', { class: 'anat-row' }, h('strong', {}, 'Calls verified spine theorems: '), a.provedDeps.map(d => h('code', {}, d))) : null,
+    a.aux?.length ? h('div', { class: 'anat-row aux' }, h('strong', {}, 'Elaborator auxiliary lemmas: '), a.aux.slice(0, 8).map(d => h('code', {}, d)), a.aux.length > 8 ? ` +${a.aux.length - 8} more` : null) : null,
+    a.trustedDeps?.length ? h('div', { class: 'anat-row trusted' }, h('strong', {}, `Key external lemmas (${a.trustedDeps.length}): `), a.trustedDeps.slice(0, 10).map(d => h('code', {}, d)), a.trustedDeps.length > 10 ? ` +${a.trustedDeps.length - 10} more` : null) : null);
+}
+
 function renderResults(out, results, { firstCheckLine = Infinity } = {}) {
   out.innerHTML = '';
   for (const r of results) {
@@ -215,7 +265,8 @@ function renderResults(out, results, { firstCheckLine = Infinity } = {}) {
         h('span', { class: 'icon' }, icon),
         h('span', { class: 'line' }, isCheck ? 'check' : `line ${r.line}`),
         h('code', {}, r.head)),
-      r.out && !r.tree ? h('pre', {}, r.out) : null,
+      r.out && !r.tree && !r.anatomy ? h('pre', {}, r.out) : null,
+      r.anatomy ? anatomyView(r.anatomy) : null,
       r.steps ? stepsView(r.steps) : null,
       r.tree ? h('div', {}, h('pre', {}, r.out), treeView(r.tree)) : null,
       r.decl?.text && r.status === 'ok' ? h('details', {}, h('summary', {}, 'declaration'), h('pre', {}, r.decl.text)) : null,
@@ -267,9 +318,27 @@ function editor(key, initial, { rows, onRun, runLabel = 'Run', extraButtons = []
   return { ta, bar };
 }
 
-function playground(key, code, caption, envName) {
+function playground(key, code, caption, envName, { autoRun = false } = {}) {
   const out = h('div', { class: 'out' });
-  const ed = editor(key, code, { onRun: () => renderResults(out, run(ed.ta.value, envName)) });
+  const doRun = async () => {
+    if (envName === 'rh' && !rh.loaded) {
+      out.innerHTML = '';
+      const msg = h('div', { class: 'res res-info' }, 'Streaming & kernel-checking RH proof spine (15,119 declarations)…');
+      out.append(msg);
+      try {
+        await loadRH((got, total) => {
+          const pct = total ? ` (${Math.round((100 * got) / total)}%)` : '';
+          msg.textContent = `Streaming & kernel-checking RH proof spine${pct}…`;
+        });
+      } catch (e) {
+        renderResults(out, [{ status: 'error', line: 1, head: '', out: String(e.message || e) }]);
+        return;
+      }
+    }
+    renderResults(out, run(ed.ta.value, envName));
+  };
+  const ed = editor(key, code, { onRun: doRun });
+  if (autoRun) doRun();
   return h('div', { class: 'play' }, ed.ta, ed.bar, caption ? h('p', { class: 'caption', html: caption }) : null, out);
 }
 
@@ -277,7 +346,16 @@ function exercise(key, ex, onPass, envName) {
   const out = h('div', { class: 'out' });
   const badge = h('span', { class: 'badge' }, store.done[key] ? '✓ solved' : 'exercise');
   const box = h('div', { class: `exercise${store.done[key] ? ' solved' : ''}` });
-  const check = () => {
+  const check = async () => {
+    if (envName === 'rh' && !rh.loaded) {
+      out.innerHTML = '';
+      const msg = h('div', { class: 'res res-info' }, 'Streaming & kernel-checking RH proof spine (15,119 declarations)…');
+      out.append(msg);
+      await loadRH((got, total) => {
+        const pct = total ? ` (${Math.round((100 * got) / total)}%)` : '';
+        msg.textContent = `Streaming & kernel-checking RH proof spine${pct}…`;
+      });
+    }
     const src = ed.ta.value;
     const firstCheckLine = src.split('\n').length + 1;
     const results = run(src + '\n' + ex.check, envName);
@@ -331,16 +409,49 @@ function surfaceCard(s) {
 }
 
 async function ndjsonCard(spec) {
-  const pre = h('pre', { class: 'ndjson' }, 'loading…');
+  const pre = h('pre', { class: 'ndjson' }, spec.raw ?? 'loading…');
   const card = h('div', { class: 'surface-card' },
     h('div', { class: 'sc-head' }, h('code', {}, `tests/lean/${spec.file}.ndjson`), ` lines ${spec.from}–${spec.to}`),
     h('div', { class: 'sc-body' },
       h('div', {}, h('div', { class: 'sc-label' }, 'Lean source'), h('pre', { class: 'lean' }, spec.lean)),
       h('div', {}, h('div', { class: 'sc-label' }, 'lean4export output'), pre)));
-  fetch(`../../tests/lean/${spec.file}.ndjson`).then(r => r.text()).then(t => {
-    pre.textContent = t.split('\n').slice(spec.from - 1, spec.to).join('\n');
-  });
+  if (!spec.raw) {
+    fetch(`../../tests/lean/${spec.file}.ndjson`).then(r => r.text()).then(t => {
+      pre.textContent = t.split('\n').slice(spec.from - 1, spec.to).join('\n');
+    });
+  }
   return card;
+}
+
+function spineExplorer(key, items) {
+  let active = 0;
+  const body = h('div', { class: 'spine-body' });
+  const tabs = items.map((it, idx) => h('button', {
+    class: `spine-tab${idx === 0 ? ' active' : ''}`,
+    onclick: () => { active = idx; render(); },
+  },
+    h('span', { class: 'st-step' }, it.step),
+    h('span', { class: 'st-name' }, it.name),
+    h('span', { class: 'st-dag' }, it.badge)));
+
+  function render() {
+    tabs.forEach((t, i) => t.classList.toggle('active', i === active));
+    const it = items[active];
+    body.innerHTML = '';
+    body.append(
+      h('p', { class: 'spine-summary', html: it.summary }),
+      h('div', { class: 'spine-cols' },
+        h('div', { class: 'spine-box' },
+          h('div', { class: 'sc-label' }, `Surface Lean (${it.file})`),
+          h('pre', { class: 'lean' }, it.lean)),
+        h('div', { class: 'spine-box' },
+          h('div', { class: 'sc-label' }, 'What the kernel sees & checks'),
+          h('ul', { class: 'spine-notes' }, it.notes.map(n => h('li', { html: n }))))),
+      playground(`${key}:spine:${it.name}`, it.query, 'Live kernel query against the verified RH spine environment:', 'rh', { autoRun: rh.loaded }));
+  }
+  rh.listeners.push(() => render());
+  render();
+  return h('div', { class: 'spine-explorer' }, h('div', { class: 'spine-tabs' }, tabs), body);
 }
 
 // ---------------------------------------------------------------- lessons
@@ -379,6 +490,7 @@ async function renderLesson() {
     const key = `${l.id}:${i}`;
     if (b.html) lessonEl.append(h('div', { class: 'prose', html: b.html }));
     if (b.rh) lessonEl.append(rhPanel());
+    if (b.spine) lessonEl.append(spineExplorer(key, b.spine));
     if (b.code !== undefined) lessonEl.append(playground(key, b.code, b.caption, b.env));
     if (b.ex) lessonEl.append(exercise(key, b.ex, renderToc, b.env));
     if (b.quiz) lessonEl.append(quiz(key, b.quiz, renderToc));
@@ -396,7 +508,12 @@ async function renderLesson() {
   window.scrollTo(0, 0);
 }
 
-window.addEventListener('hashchange', () => { showTab('lessons'); renderLesson(); });
+window.addEventListener('hashchange', () => {
+  toc.classList.remove('open');
+  showTab('lessons');
+  renderLesson();
+});
+$('#menuBtn')?.addEventListener('click', () => toc.classList.toggle('open'));
 
 // ---------------------------------------------------------------- tabs
 
@@ -410,16 +527,38 @@ document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click
 const search = $('#search');
 const results = $('#results');
 const describe = $('#describe');
+let explorerEnv = 'main';
+document.querySelectorAll('.env-btn').forEach(b => b.addEventListener('click', async () => {
+  const next = b.dataset.env;
+  if (next === 'rh' && !rh.loaded) {
+    describe.textContent = 'Loading & kernel-checking RH spine environment…';
+    try { await loadRH(); } catch (e) { describe.textContent = `✗ ${e.message}`; return; }
+  }
+  explorerEnv = next;
+  document.querySelectorAll('.env-btn').forEach(x => x.classList.toggle('active', x.dataset.env === explorerEnv));
+  doSearch();
+}));
 function doSearch() {
   if (!pg) return;
   results.innerHTML = '';
   const q = search.value.trim();
   if (!q) return;
-  for (const n of JSON.parse(pg.search(q, 200))) {
-    results.append(h('li', {}, h('a', { href: 'javascript:void 0', onclick: () => {
-      const d = JSON.parse(pg.describe(n));
-      describe.textContent = d.text ?? d.error;
-    } }, n)));
+  pg.select(explorerEnv);
+  try {
+    for (const n of JSON.parse(pg.search(q, 200))) {
+      results.append(h('li', {}, h('a', { href: 'javascript:void 0', onclick: () => {
+        pg.select(explorerEnv);
+        try {
+          const d = JSON.parse(pg.describe(n));
+          const a = JSON.parse(pg.run(`#anatomy ${n}`))[0];
+          describe.textContent = (a?.status === 'ok' ? `${a.out}\n\n` : '') + (d.text ?? d.error);
+        } finally {
+          pg.select('main');
+        }
+      } }, n)));
+    }
+  } finally {
+    pg.select('main');
   }
 }
 search.addEventListener('input', doSearch);

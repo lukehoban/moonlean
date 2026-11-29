@@ -61,6 +61,14 @@ for (const l of lessons) l.blocks.forEach((b, i) => {
     n++;
     for (const e of errors(b.code)) fail(where, `L${e.line} ${e.head}: ${e.out}`);
   }
+  if (b.spine) {
+    for (const sp of b.spine) {
+      if (!rh) { skipped++; continue; }
+      n++;
+      envName = 'rh';
+      for (const e of errors(sp.query)) fail(`${where} spine(${sp.name})`, `L${e.line} ${e.head}: ${e.out}`);
+    }
+  }
   if (b.ex) {
     n++;
     for (const e of errors(b.ex.solution + '\n' + b.ex.check, true)) fail(where + ' solution', `L${e.line} ${e.head}: ${e.out}`);

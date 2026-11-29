@@ -1,3 +1,4 @@
-# Built by serve.sh from tutorial/playground
+# Built by serve.sh from tutorial/playground and tests/lean
 web/playground.js
 web/playground.wasm
+web/prelude.ndjson.gz

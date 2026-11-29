@@ -1,78 +1,92 @@
 # Lean, as the kernel sees it
 
-An interactive tutorial on the Lean 4 kernel, running MoonLean in the browser. Each lesson
-explains part of what the kernel checks and has editors, exercises and quizzes. Code runs
-on MoonLean, compiled to wasm-gc, with a JavaScript build as the fallback.
+An interactive tutorial on the Lean 4 kernel, running MoonLean directly in the browser. Each
+lesson explains one piece of what the kernel actually checks, paired with live editors,
+exercises, and quizzes. Code runs on MoonLean compiled to `wasm-gc` (with a JavaScript
+build as fallback).
 
 | # | Lesson |
 | --- | --- |
-| – | Welcome: what Lean is, the 2026 Riemann hypothesis formalisation, proofs as types, and what you must trust |
-| 0 | The kernel's view: declarations, the trusted core, what lean4export emits |
-| 1 | Expressions: `bvar`/`fvar`/`const`/`app`/`lam`/`forallE`/`let`/`lit`/`proj`/`sort`, de Bruijn indices, instantiate/abstract |
-| 2 | Universes: `Sort u`, `Prop` vs `Type`, `max`/`imax`, universe polymorphism |
-| 3 | Typing and `infer` |
-| 4 | Definitional equality: β, δ, ζ, η, proof irrelevance, reducibility hints and lazy δ |
-| 5 | Inductive types: type formers, constructors, recursors and ι, positivity, structures and η, nested and mutual types |
-| 6 | Propositions as types: `pp.all` proof terms, `Eq` and `Eq.rec`, tactics to terms |
-| 7 | Quotients and the three axioms |
-| 8 | From elaboration to the kernel: implicits, instances, `match_` auxiliaries, `brecOn`, NDJSON |
-| 9 | Finale: checks the last line of the Riemann hypothesis proof against Mathlib's real statement, then why `#print axioms` and the statement matter |
+| 0 | How Lean checks a proof: propositions as types, Lean's architecture, and the trusted kernel |
+| 1 | Expressions & de Bruijn indices: the 10 `Expr` constructors, binding without names, `instantiate`/`abstract` |
+| 2 | Universes: `Sort u`, impredicative `Prop` (`Sort 0`), `max`/`imax`, universe polymorphism |
+| 3 | Typing & `infer`: Pi types, dependent application, and why type checking is not unification |
+| 4 | Definitional equality: `whnf`, β/δ/ζ/ι/η, proof irrelevance, and lazy δ reducibility hints |
+| 5 | Inductive types: type formers, constructors, generated recursors & ι, strict positivity, structures & projections |
+| 6 | Propositions as types: tactics to kernel proof terms, `And`/`Or`/`Exists`, `Eq` and `Eq.rec` |
+| 7 | Quotients & axioms: `Quot` + `Quot.lift` ι-reduction, `propext`/`Classical.choice`, and `#print axioms` |
+| 8 | From Lean to the kernel: elaboration (`pp.all`), typeclasses, equation compilation, `brecOn`, and `lean4export` NDJSON |
+| 9 | Finale — Inside the RH proof: live kernel check and 5-layer proof anatomy of Alpöge's 2026 Riemann Hypothesis formalization |
 
-## Running
+## Running locally & building for static hosting
 
 ```sh
-tutorial/serve.sh    # builds the playground for js and wasm-gc, serves on :8123
+tutorial/serve.sh              # builds playground.{js,wasm} + prelude.ndjson.gz, serves on :8123
 open http://localhost:8123/tutorial/web/
 ```
 
-The page is served from the repository root, so the prelude can be loaded from the
-exports in [`tests/lean`](../tests/lean). The page uses wasm-gc when the browser supports
-the js-string builtins (Chrome 130+, Firefox 134+), and the JS build otherwise. Use
-`?backend=js` or `?backend=wasm` to choose one.
-
-Lesson 9 also loads `web/rh.ndjson.gz` (1.8 MB). It is committed, and is rebuilt with:
+To build `tutorial/web/` as a completely self-contained static directory (for example, to
+deploy directly to `lukehoban.com/leankernel` or GitHub Pages with no repository parent paths needed):
 
 ```sh
-tutorial/rh/build.sh   # downloads a 47 MB export, writes web/rh.ndjson.gz
+tutorial/serve.sh --build-only
+# tutorial/web/ now contains index.html, app.js, lessons.js, style.css,
+# surface.json, playground.wasm, playground.js, prelude.ndjson.gz, and rh.ndjson.gz
 ```
 
-That downloads the Comparator challenge export of
-[lsernau/grh-lean](https://github.com/lsernau/grh-lean) (theorem statements with their
-proofs replaced by `sorry`, 355 MB uncompressed) from
-<https://math.mit.edu/~drew/shortgrh/>, and [`rh/extract.py`](rh/extract.py) cuts out
-`RiemannHypothesis`, the two statements the proof's last line uses, and everything they
-mention. Theorems in that closure are kept as axioms of the same type, with their names listed
-in the export's `meta.moonlean.trusted`, and `#print axioms` reports them separately. That
-leaves 4,875 declarations (12 MB, 1.8 MB gzipped), which the page streams into their own
-environment and checks, in a second or two.
+The browser uses `wasm-gc` when `js-string` builtins are supported (Chrome 130+, Firefox 134+,
+Safari 18.2+), and falls back to `playground.js` otherwise. Append `?backend=js` or `?backend=wasm`
+to force a backend.
+
+## The Riemann Hypothesis proof spine (`web/rh.ndjson.gz`)
+
+Lesson 9 streams and checks `web/rh.ndjson.gz` (7.4 MB, 15,119 declarations) into a separate
+in-browser kernel environment in ~6 seconds (`wasm-gc`). It is committed and reproducible via:
+
+```sh
+tutorial/rh/build.sh   # downloads the full grh-lean export (~129 MB zst), compiles extract_spine.c, writes web/rh.ndjson.gz
+```
+
+`tutorial/rh/extract_spine.c` extracts the 5-layer proof spine of
+[lsernau/grh-lean](https://github.com/lsernau/grh-lean) from the full `lean4export` 3.x dump:
+
+1. `riemannHypothesis` (`Main.lean` — applies `New.zeta_zeros_on_line` to `New.grh`)
+2. `New.zeta_zeros_on_line` (`New/Main.lean` — functional equation reflection `s ↦ 1 - s`)
+3. `New.grh` (`New/Main.lean` — Landau's oscillation contradiction via `eventually_primeError_le_rpow`)
+4. `eventually_primeError_le_rpow` (`New/Main.lean` — analytic prime-counting error bound $O(x^{\sigma_0})$)
+5. `star_inequality` (`New/StarInequality.lean` — Alpöge's quadratic positivity inequality)
+
+Every theorem in `Main.lean` and `New.Main` (plus `star_inequality` and their hoisted `_proof_*`
+auxiliaries—31 proved theorems in total) is exported with its **complete kernel proof term** and
+type-checked from scratch in the browser. Supporting Mathlib/analytic lemmas outside the spine
+are exported as statement-only declarations recorded in `meta.moonlean.trusted`, which
+`#print axioms` and `#anatomy` report distinctly from Lean's three foundational axioms.
 
 ## Layout
 
 ```mermaid
 flowchart LR
   L[lessons.js] --> A[app.js]
-  A -->|run / search / describe| P["playground (MoonBit)<br/>wasm-gc or JS"]
-  T[tests/lean/*.ndjson] -->|load_export: prelude| P
+  A -->|run / anatomy / search| P["playground (MoonBit)<br/>wasm-gc or JS"]
+  G1[prelude.ndjson.gz] -->|boot| P
+  G2[rh.ndjson.gz] -->|Lesson 9 stream| P
   P --> K[MoonLean kernel]
   S["Surface.lean"] -->|gen-surface.py runs lean| J[surface.json]
   J --> A
 ```
 
-- [`playground/`](playground): a MoonBit package on top of [`kernel`](../kernel) and
-  [`export`](../export). It provides a small kernel-level surface syntax: explicit
-  universes, `fun`/`∀`/`let`, `proj S i e` projections, `axiom`/`def`/`theorem`/`inductive`/`mutual`
-  declarations, and commands. `run` checks a buffer against the prelude and returns JSON.
-- [`web/`](web): the static UI. `lessons.js` holds the lessons, `prelude.js` lists the
-  exports to load, and `surface.json` pairs surface Lean with its `pp.all` output.
-- [`lean/`](lean): `Surface.lean`, and `gen-surface.py`, which regenerates `web/surface.json`
-  with a local `lean` (Init only, a few seconds).
-- [`rh/`](rh): `extract.py`, which cuts the closure of some declarations out of an export,
-  and `build.sh`, which uses it to build `web/rh.ndjson.gz` for lesson 9.
-- [`test.mjs`](test.mjs): checks that every lesson example and exercise solution succeeds
-  and that every exercise starter does not. Run `node tutorial/test.mjs` after
-  `moon build --target js --release`, or `node tutorial/test.mjs --wasm` (Node 24+) after
-  `moon build --target wasm-gc --release`. It also checks `web/rh.ndjson.gz`
-  and runs lesson 9's blocks against it.
+- [`playground/`](playground): MoonBit package on top of [`kernel`](../kernel) and
+  [`export`](../export). Implements a kernel-level surface syntax (`fun`/`∀`/`let`, explicit
+  `.{u}` universes, `proj S i e`, `axiom`/`def`/`theorem`/`inductive`/`mutual`) and interactive
+  inspection commands (`#check`, `#steps`, `#tree`, `#anatomy`, `#print axioms`).
+- [`web/`](web): Standalone static web app (`index.html`, `app.js`, `lessons.js`, `style.css`,
+  `surface.json`, `rh.ndjson.gz`, plus generated `playground.{js,wasm}` and `prelude.ndjson.gz`).
+- [`lean/`](lean): `Surface.lean` and `gen-surface.py`, regenerating `web/surface.json` with a
+  local `lean` toolchain.
+- [`rh/`](rh): `extract_spine.c` (fast streaming C extractor for `lean4export` NDJSON),
+  `extract.py`, and `build.sh`.
+- [`test.mjs`](test.mjs): Verifies every runnable code block, RH spine query, exercise starter
+  (must fail), exercise solution (must pass), surface sample, and quiz across both JS and `wasm-gc`.
 
 ## Commands
 
@@ -81,9 +95,10 @@ flowchart LR
 | `#check e` | `e` and its inferred type |
 | `#whnf e`, `#whnf_core e` | weak head normal form, with and without δ |
 | `#steps e` | each reduction step, labelled β/δ/ζ/ι/proj/nat… |
-| `#tree e` | the expression tree with de Bruijn indices |
+| `#tree e` | the expression tree with explicit de Bruijn `#i` indices |
+| `#anatomy c` | hash-consed DAG node count vs unshared tree size, node-kind breakdown, hoisted `_proof_*` auxiliaries, and dependencies |
 | `#defeq a ≡ b` | whether `a` and `b` are definitionally equal |
-| `#level l ≤ m` | whether a level inequality holds for every assignment |
-| `#print c`, `#print axioms c` | a constant's declaration; the axioms it depends on |
-| `#guard e : t`, `#guard_defeq a ≡ b`, `#guard_not_defeq a ≡ b` | assertions, used by the exercise checks |
-| `#fails cmd` | expects `cmd` to be rejected, and shows the kernel's error |
+| `#level l ≤ m`, `#level l ≡ m` | whether a universe level relation holds for all parameter assignments |
+| `#print c`, `#print axioms c` | a constant's declaration; the foundational axioms and external lemmas it depends on |
+| `#guard e : t`, `#guard_defeq a ≡ b`, `#guard_not_defeq a ≡ b` | assertions used by exercise checks |
+| `#fails cmd` | expects `cmd` to be rejected by the kernel, displaying the exact kernel error |

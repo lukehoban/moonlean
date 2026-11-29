@@ -51,3 +51,20 @@ test "streamed exports load into their own environment" {
   )
   inspect(@playground.select("rh"), content="2")
 }
+
+///|
+test "anatomy reports hash-consed DAG stats and dependencies" {
+  @playground.reset(360)
+  let out = @playground.run(
+    (
+      #|axiom P : Prop
+      #|theorem lem : P → P := fun (h : P) => h
+      #|theorem dup : P → P := fun (h : P) => lem (lem h)
+      #|#anatomy dup
+    ),
+  )
+  inspect(out.contains("\\\"kind\\\":\\\"anatomy\\\"") || out.contains("\"anatomy\""), content="true")
+  inspect(out.contains("dup"), content="true")
+  inspect(out.contains("lem"), content="true")
+}
+

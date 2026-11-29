@@ -19,6 +19,7 @@ priv enum Command {
   Defeq(@kernel.Expr, @kernel.Expr)
   Print(String)
   PrintAxioms(String)
+  Anatomy(String)
   Tree(@kernel.Expr)
   Guard(@kernel.Expr, @kernel.Expr)
   GuardDefeq(@kernel.Expr, @kernel.Expr, Bool)
@@ -830,6 +831,7 @@ fn Parser::query(self : Parser, c : String) -> Command raise SyntaxError {
     "#whnf_core" => WhnfCore(self.expr())
     "#steps" | "#reduce" => Steps(self.expr())
     "#tree" => Tree(self.expr())
+    "#anatomy" => Anatomy(self.expect_ident())
     "#defeq" => {
       let (a, b) = self.two()
       Defeq(a, b)
@@ -874,7 +876,7 @@ fn Parser::query(self : Parser, c : String) -> Command raise SyntaxError {
       }
     _ =>
       raise SyntaxError(
-        "unknown command \{c} (try #check, #whnf, #steps, #defeq, #print, #tree)",
+        "unknown command \{c} (try #check, #whnf, #steps, #defeq, #print, #anatomy, #tree)",
         self.toks[self.pos - 1].line,
         self.toks[self.pos - 1].col,
       )

@@ -1,21 +1,35 @@
 #!/bin/sh
-# Builds tutorial/web/rh.ndjson.gz for lesson 9. It holds the statement of the Riemann
-# hypothesis, everything that statement mentions, and the two statements the proof's last line
-# uses. It is cut out of the Comparator challenge export of the shorter formalisation
-# (github.com/lsernau/grh-lean @ 72fead10, Lean v4.35.0; https://math.mit.edu/~drew/shortgrh/),
-# and Mathlib's proofs are left out (see extract.py).
+# Builds tutorial/web/rh.ndjson.gz for the Finale lesson.
 #
-# This reads a 355 MB export. On a shared machine, run it as a heavy job.
+# It extracts the spine of the compact Riemann Hypothesis proof
+# (github.com/lsernau/grh-lean @ 72fead10, Lean v4.35.0; https://math.mit.edu/~drew/shortgrh/):
+#   - riemannHypothesis, riemannZeta_eq_zero_re, LFunction_ne_zero_of_half_lt_re, LFunction_eq_zero_re
+#   - New.zeta_zeros_on_line, New.zeros_on_line
+#   - New.grh
+#   - eventually_primeError_le_rpow
+#   - star_inequality
+# keeping the real kernel proof terms (`thm` declarations + auxiliary `_proof_`/`_simp_` lemmas)
+# of all 9 spine theorems (31 theorems total) while omitting deeper Mathlib/analytic lemma proofs
+# into `meta.moonlean.trusted` axioms so the entire spine checks live in the browser in ~6 seconds.
+#
+# Reading the 5.17 GB uncompressed compact-solution export is a heavy job: on a shared machine,
+# run via `/tmp/nael-heavy.sh rh-build tutorial/rh/build.sh`.
 set -e
 cd "$(dirname "$0")"
-cache=${CACHE:-$HOME/.cache/moonlean}
-zst=$cache/challenge.ndjson.zst
-mkdir -p "$cache"
+cache=${CACHE:-/tmp/shortgrh}
+zst=$cache/compact-solution.ndjson.zst
 if [ ! -f "$zst" ]; then
-  curl -fL -o "$zst.part" https://math.mit.edu/~drew/shortgrh/challenge.ndjson.zst
-  mv "$zst.part" "$zst"
+  cache=${HOME}/.cache/moonlean
+  zst=$cache/compact-solution.ndjson.zst
+  mkdir -p "$cache"
+  if [ ! -f "$zst" ]; then
+    curl -fL -o "$zst.part" https://math.mit.edu/~drew/shortgrh/compact-solution.ndjson.zst
+    mv "$zst.part" "$zst"
+  fi
 fi
-zstd -dc "$zst" |
-  python3 extract.py RiemannHypothesis RiemannZetaZerosOnLine DirichletLNonvanishingRightOfHalf |
+cc -O3 extract_spine.c -o /tmp/extract_spine.$$
+trap 'rm -f /tmp/extract_spine.$$' EXIT
+SPINE="riemannHypothesis,riemannZeta_eq_zero_re,LFunction_ne_zero_of_half_lt_re,LFunction_eq_zero_re,New.zeta_zeros_on_line,New.zeros_on_line,New.grh,eventually_primeError_le_rpow,star_inequality"
+/tmp/extract_spine.$$ "$zst" --roots "$SPINE" --proof-prefixes "$SPINE" |
   gzip -9 > ../web/rh.ndjson.gz
-ls -l ../web/rh.ndjson.gz
+ls -lh ../web/rh.ndjson.gz

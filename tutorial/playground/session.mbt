@@ -364,6 +364,271 @@ fn print_const(name : String) -> Json {
 }
 
 ///|
+fn expr_dag_stats(root : @kernel.Expr) -> (Int32, @bigint.BigInt, Map[String, Int32]) {
+  let memo : Map[Int64, @bigint.BigInt] = Map([])
+  let kinds : Map[String, Int32] = Map([])
+  let bump = (k : String) => kinds[k] = kinds.get(k).unwrap_or(0) + 1
+  let one = @bigint.BigInt::from_int(1)
+  fn go(e : @kernel.Expr) -> @bigint.BigInt {
+    if memo.get(e.id) is Some(t) {
+      return t
+    }
+    let t = match e.node {
+      BVar(_) => {
+        bump("bvar")
+        one
+      }
+      FVar(_, _, _) => {
+        bump("fvar")
+        one
+      }
+      Sort(_) => {
+        bump("sort")
+        one
+      }
+      Const(_, _) => {
+        bump("const")
+        one
+      }
+      NatLit(_) | StrLit(_) => {
+        bump("lit")
+        one
+      }
+      App(f, a) => {
+        bump("app")
+        one + go(f) + go(a)
+      }
+      Lam(ty~, body~, ..) => {
+        bump("lam")
+        one + go(ty) + go(body)
+      }
+      Pi(ty~, body~, ..) => {
+        bump("forallE")
+        one + go(ty) + go(body)
+      }
+      Let(_, ty, val, body) => {
+        bump("letE")
+        one + go(ty) + go(val) + go(body)
+      }
+      Proj(_, _, s) => {
+        bump("proj")
+        one + go(s)
+      }
+    }
+    memo[e.id] = t
+    t
+  }
+
+  let tree = go(root)
+  (memo.length(), tree, kinds)
+}
+
+///|
+fn const_anatomy(name : String) -> (String, Json)? {
+  guard env.val.get(name) is Some(c) else { return None }
+  let (ty_dag, ty_tree, _) = expr_dag_stats(c.ty)
+  let val_expr : @kernel.Expr? = match c.kind {
+    Defn(v, _) | Thm(v) | Opaque(v) => Some(v)
+    _ => None
+  }
+  let (val_dag, val_tree, kinds) = match val_expr {
+    Some(v) => expr_dag_stats(v)
+    None => {
+      let (_, _, ks) = expr_dag_stats(c.ty)
+      (0, @bigint.BigInt::from_int(0), ks)
+    }
+  }
+  let direct : Set[String] = Set([])
+  match val_expr {
+    Some(v) => {
+      let seen : Map[Int64, Bool] = Map([])
+      fn collect(e : @kernel.Expr) -> Unit {
+        if seen.contains(e.id) {
+          return
+        }
+        seen[e.id] = true
+        match e.node {
+          Const(n, _) => if n != name { direct.add(n) }
+          App(f, a) => {
+            collect(f)
+            collect(a)
+          }
+          Lam(ty~, body~, ..) | Pi(ty~, body~, ..) => {
+            collect(ty)
+            collect(body)
+          }
+          Let(_, t, v2, b) => {
+            collect(t)
+            collect(v2)
+            collect(b)
+          }
+          Proj(_, _, s) => collect(s)
+          _ => ()
+        }
+      }
+
+      collect(v)
+    }
+    None => c.for_each_const(d => if d != name { direct.add(d) })
+  }
+  let pfx = name + "."
+  let aux = []
+  let proved_deps = []
+  let trusted_deps = []
+  let axioms = []
+  let defs = []
+  for d in direct {
+    if d.has_prefix(pfx) {
+      aux.push(d)
+      continue
+    }
+    match env.val.get(d) {
+      Some({ kind: Thm(_), .. }) => proved_deps.push(d)
+      Some({ kind: Axiom, .. }) =>
+        if unproved.val.contains(d) {
+          trusted_deps.push(d)
+        } else {
+          axioms.push(d)
+        }
+      Some({ kind: Defn(_, _), .. }) => defs.push(d)
+      _ => ()
+    }
+  }
+  aux.sort()
+  proved_deps.sort()
+  trusted_deps.sort()
+  axioms.sort()
+  defs.sort()
+
+  // Also include theorems referenced inside auxiliary `_proof_` / `_simp_` helpers!
+  let sub_proved : Set[String] = Set([])
+  let sub_trusted : Set[String] = Set([])
+  for a in aux {
+    if env.val.get(a) is Some(ac) {
+      ac.for_each_const(d => {
+        if d != name && !d.has_prefix(pfx) {
+          match env.val.get(d) {
+            Some({ kind: Thm(_), .. }) if !proved_deps.contains(d) =>
+              sub_proved.add(d)
+            Some({ kind: Axiom, .. }) if unproved.val.contains(d) &&
+              !trusted_deps.contains(d) => sub_trusted.add(d)
+            _ => ()
+          }
+        }
+      })
+    }
+  }
+  for d in sub_proved {
+    proved_deps.push(d)
+  }
+  for d in sub_trusted {
+    trusted_deps.push(d)
+  }
+  proved_deps.sort()
+  let is_plumbing = (s : String) =>
+    s.has_prefix("Eq.") ||
+    s.has_prefix("Iff.") ||
+    s.has_prefix("And.") ||
+    s.has_prefix("Or.") ||
+    s.has_prefix("Lean.") ||
+    s.has_prefix("Mathlib.Tactic.") ||
+    s.has_prefix("Classical.") ||
+    s.has_prefix("inst") ||
+    s.contains(".inst") ||
+    s.contains(".toIs") ||
+    s.contains(".toAdd") ||
+    s.contains(".toMul") ||
+    s.contains("._") ||
+    s == "congr" ||
+    s == "congrArg" ||
+    s == "congrFun" ||
+    s == "funext" ||
+    s == "propext" ||
+    s == "eq_self" ||
+    s == "eq_true" ||
+    s == "eq_false" ||
+    s == "of_eq_true" ||
+    s == "of_eq_false" ||
+    s == "id"
+  trusted_deps.sort_by((a, b) => {
+    let rank = (s : String) =>
+      if is_plumbing(s) {
+        2
+      } else if s.contains("zeta") ||
+        s.contains("Zeta") ||
+        s.contains("LFunction") ||
+        s.contains("entireL") ||
+        s.contains("Gamma") ||
+        s.contains("prime") ||
+        s.contains("Prime") ||
+        s.contains("heegner") ||
+        s.contains("Heegner") ||
+        s.contains("covolume") ||
+        s.contains("integral_forms") ||
+        s.contains("PolarWindow") ||
+        s.has_prefix("Data.") ||
+        s.has_prefix("Parameters.") ||
+        s.has_prefix("Dirichlet") {
+        0
+      } else {
+        1
+      }
+    let ra = rank(a)
+    let rb = rank(b)
+    if ra != rb {
+      ra.compare(rb)
+    } else {
+      a.compare(b)
+    }
+  })
+
+  let kjson : Map[String, Json] = Map([])
+  for k, cnt in kinds {
+    kjson[k] = Json::number(cnt.to_double())
+  }
+  let tree_str = if val_dag > 0 { val_tree.to_string() } else { ty_tree.to_string() }
+  let tree_short = if tree_str.length() > 12 {
+    "~10^\{tree_str.length() - 1} (\{tree_str.length()}-digit tree without hash-consing)"
+  } else {
+    tree_str
+  }
+  let lines = []
+  lines.push("\{kind_name(c)} \{name}")
+  lines.push("  statement : \{print_expr(c.ty, limit=400)}")
+  if val_dag > 0 {
+    lines.push(
+      "  DAG size  : \{val_dag} unique kernel Expr nodes (statement: \{ty_dag}) · unshared tree: \{tree_short}",
+    )
+  } else {
+    lines.push("  DAG size  : \{ty_dag} unique kernel Expr nodes in statement · unshared tree: \{tree_short}")
+  }
+  if aux.length() > 0 {
+    lines.push("  aux decls : \{aux.length()} (\{aux[:@cmp.minimum(6, aux.length())].join(", ")}\{if aux.length() > 6 { ", …" } else { "" }})")
+  }
+  if proved_deps.length() > 0 {
+    lines.push("  calls proved theorems (\{proved_deps.length()}): \{proved_deps[:@cmp.minimum(8, proved_deps.length())].join(", ")}\{if proved_deps.length() > 8 { ", …" } else { "" }}")
+  }
+  if trusted_deps.length() > 0 {
+    lines.push("  calls external lemmas (\{trusted_deps.length()}): \{trusted_deps[:@cmp.minimum(8, trusted_deps.length())].join(", ")}\{if trusted_deps.length() > 8 { ", …" } else { "" }}")
+  }
+  let aj : Json = {
+    "name": name,
+    "kind": kind_name(c),
+    "type": print_expr(c.ty, limit=600),
+    "typeDag": ty_dag.to_double(),
+    "valueDag": val_dag.to_double(),
+    "treeNodes": tree_str,
+    "kinds": Json::object(kjson),
+    "aux": Json::array(aux.map(Json::string)),
+    "provedDeps": Json::array(proved_deps.map(Json::string)),
+    "trustedDeps": Json::array(trusted_deps.map(Json::string)),
+    "axioms": Json::array(axioms.map(Json::string)),
+    "defs": Json::array(defs[:@cmp.minimum(24, defs.length())].iter().map(Json::string).collect()),
+  }
+  Some((lines.join("\n"), aj))
+}
+
+///|
 /// A Regular hint's height: one more than the highest definition used.
 fn height(v : @kernel.Expr) -> Int32 {
   let seen : Map[Int64, Bool] = Map([])
@@ -569,6 +834,12 @@ fn exec(p : Parser, cmd : Command, line : Int32, head : String) -> Json raise {
       result("ok", line, head, print_expr(x, raw=true), extra={
         "tree": expr_tree(x),
       })
+    Anatomy(n) =>
+      match const_anatomy(n) {
+        Some((txt, aj)) =>
+          result("ok", line, head, txt, extra={ "anatomy": aj })
+        None => raise Rejected("unknown constant \{n}")
+      }
     Guard(x, t) => {
       let xt = e.infer_expr(lps, x)
       e.infer_expr(lps, t) |> ignore
