@@ -1,8 +1,0 @@
-import {
-  "lukehoban/moonlean/kernel",
-  "lukehoban/moonlean/export",
-  "moonbitlang/core/env",
-  "moonbitlang/x/fs",
-}
-
-pkgtype(kind: "executable")

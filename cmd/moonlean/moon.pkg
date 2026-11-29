@@ -25,8 +25,6 @@ options(
   targets: {
     "main_native.mbt": [ "native" ],
     "main_other.mbt": [ "not", "native" ],
-    "stack_native.mbt": [ "native" ],
-    "stack_other.mbt": [ "not", "native" ],
   },
   "native-stub": [ "stack.c" ],
 )
