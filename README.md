@@ -1,10 +1,20 @@
 # MoonLean 🧮
 
 [![CI](https://github.com/lukehoban/moonlean/actions/workflows/ci.yml/badge.svg)](https://github.com/lukehoban/moonlean/actions/workflows/ci.yml)
+[![Pages](https://github.com/lukehoban/moonlean/actions/workflows/pages.yml/badge.svg)](https://lukehoban.com/moonlean/)
 
 A small Lean 4 kernel written in [MoonBit](https://www.moonbitlang.com). It re-checks, from
 scratch, the declarations that [lean4export](https://github.com/leanprover/lean4export) writes
 out (NDJSON format 3.x). Lean produces the terms and MoonLean checks them.
+
+## 🌐 Try it in your browser
+
+MoonLean compiles to a 264 KB `wasm-gc` module and runs directly in the browser:
+
+- ⚡ **[MoonLean Web Verifier & Benchmarks](https://lukehoban.com/moonlean/)** (`lukehoban.com/moonlean`) — Drop any `.ndjson` / `.ndjson.gz` `lean4export` file to kernel-check it in WebAssembly, inspect proof terms with `#anatomy` and `#print axioms`, try `-k` root-cause vs cascade triage, and compare benchmarks across `Init`, `Mathlib`, and `grh-lean`.
+- 📖 **[Lean, as the kernel sees it](https://lukehoban.com/moonlean/leankernel/)** (`lukehoban.com/moonlean/leankernel`) — A 10-lesson interactive tutorial on Lean 4's type theory and kernel internals, ending with a live in-browser check of the 15,119-declaration Riemann Hypothesis proof spine.
+
+To build and serve both apps locally on `localhost:8123`, run [`./tutorial/serve.sh`](tutorial/serve.sh).
 
 ## ✨ What's different
 
@@ -78,13 +88,6 @@ All of `Init` (58,547 declarations) checks in about 30 s with a 0.5 GB peak:
 LEAN_PATH="$(lean --print-libdir)" lean4export Init > /tmp/init.ndjson
 moonlean /tmp/init.ndjson
 ```
-
-## 🌐 Browser Apps (`wasm-gc`)
-
-Run `./tutorial/serve.sh` to build the 264 KB `wasm-gc` bundle and serve both static web apps locally (or `./tutorial/serve.sh --build-pages _pages` to assemble the combined GitHub Pages bundle deployed by [`.github/workflows/pages.yml`](.github/workflows/pages.yml)):
-
-- **[`site/`](site)** ([`lukehoban.com/moonlean`](https://lukehoban.com/moonlean/) · local `http://localhost:8123/site/`): Drop any `.ndjson` / `.ndjson.gz` `lean4export` file into your browser to kernel-check it in WebAssembly with `-k` root-cause triage, post-verification `#anatomy` / `#print axioms` inspection, and benchmark comparisons across `Init`, `Mathlib`, and `grh-lean`.
-- **[`tutorial/web/`](tutorial)** ([`lukehoban.com/moonlean/leankernel`](https://lukehoban.com/moonlean/leankernel/) · local `http://localhost:8123/tutorial/web/`): *"Lean, as the kernel sees it"* — a 10-lesson interactive tutorial on Lean 4's trusted type checker with exercises, quizzes, and a live 5-layer check of the Riemann Hypothesis proof spine.
 
 ## 🧱 Layout
 
