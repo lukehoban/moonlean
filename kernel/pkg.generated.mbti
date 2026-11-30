@@ -19,11 +19,23 @@ pub let default_max_depth : Int32
 
 pub fn end_scratch(Array[Expr]) -> Unit
 
+pub fn instantiate_bvar(Expr, Expr) -> Expr
+
+pub fn instantiate_level_params(Expr, Array[String], Array[Level]) -> Expr
+
 pub fn is_permanent(Expr) -> Bool
 
 pub fn lam(String, Expr, Expr, BinderInfo) -> Expr
 
 pub fn let_in(String, Expr, Expr, Expr) -> Expr
+
+pub fn level_equiv(Level, Level) -> Bool
+
+pub fn level_instantiate(Level, Array[String], Array[Level]) -> Level
+
+pub fn level_leq(Level, Level) -> Bool
+
+pub fn level_simplify(Level) -> Level
 
 pub fn nat(@bigint.BigInt) -> Expr
 
@@ -67,6 +79,7 @@ pub(all) struct ConstantInfo {
   ty : Expr
   kind : ConstKind
 }
+pub fn ConstantInfo::for_each_const(Self, (String) -> Unit) -> Unit
 
 pub(all) struct CtorVal {
   induct : String
@@ -90,9 +103,15 @@ pub struct Env {
   mut theorem_value : ((String) -> Expr)?
 }
 pub fn Env::add(Self, Decl) -> Unit raise KernelError
+pub fn Env::add_inductive_generated(Self, Array[ConstantInfo], Array[ConstantInfo]) -> Array[String] raise KernelError
 pub fn Env::drop_theorem_values(Self, (String) -> Expr) -> Unit
 pub fn Env::get(Self, String) -> ConstantInfo?
+pub fn Env::infer_expr(Self, Array[String], Expr) -> Expr raise KernelError
+pub fn Env::is_def_eq_expr(Self, Array[String], Expr, Expr) -> Bool raise KernelError
 pub fn Env::new(max_depth? : Int32) -> Self
+pub fn Env::remove_const(Self, String) -> Unit
+pub fn Env::whnf_core_expr(Self, Array[String], Expr) -> Expr raise KernelError
+pub fn Env::whnf_expr(Self, Array[String], Expr) -> Expr raise KernelError
 
 pub struct Expr {
   id : Int64

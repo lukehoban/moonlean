@@ -1,0 +1,46 @@
+import {
+  "lukehoban/moonlean/kernel",
+  "lukehoban/moonlean/export",
+  "moonbitlang/core/bigint",
+  "moonbitlang/core/cmp",
+  "moonbitlang/core/string",
+  "moonbitlang/core/encoding/utf8",
+}
+
+options(
+  link: {
+    "js": {
+      "exports": [
+        "reset",
+        "load_export",
+        "run",
+        "search",
+        "describe",
+        "select",
+        "stream_begin",
+        "stream_feed",
+        "stream_feed_stats",
+        "stream_end",
+        "env_summary",
+      ],
+      "format": "esm",
+    },
+    "wasm-gc": {
+      "exports": [
+        "reset",
+        "load_export",
+        "run",
+        "search",
+        "describe",
+        "select",
+        "stream_begin",
+        "stream_feed",
+        "stream_feed_stats",
+        "stream_end",
+        "env_summary",
+      ],
+      "use-js-builtin-string": true,
+      "imported-string-constants": "_",
+    },
+  },
+)
