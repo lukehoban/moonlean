@@ -10,9 +10,13 @@ permissions:
   contents: read
 
 jobs:
-  moonbit:
-    name: MoonBit
+  moonbit-tests:
+    name: MoonBit tests (${{ matrix.target }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [js, native, wasm-gc]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,16 +30,24 @@ jobs:
         run: moon version --all
       - name: Fetch registry index
         run: moon update
-      - name: Test (js)
-        run: moon test --target js
-      - name: Test (native)
-        if: ${{ !cancelled() }}
-        run: moon test --target native
-      - name: Test (wasm-gc)
-        if: ${{ !cancelled() }}
-        run: moon test --target wasm-gc
+      - name: Test (${{ matrix.target }})
+        run: moon test --target ${{ matrix.target }}
+
+  moonbit-export-check:
+    name: MoonBit export check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - name: Install MoonBit
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - name: Fetch registry index
+        run: moon update
       - name: Check exports
-        if: ${{ !cancelled() }}
         run: |
           shopt -s nullglob
           files=(tests/lean/*.ndjson)
@@ -46,6 +58,22 @@ jobs:
             _build/native/release/build/cmd/moonlean/moonlean.exe "$f"
             echo "::endgroup::"
           done
+
+  moonbit:
+    name: MoonBit
+    needs: [moonbit-tests, moonbit-export-check]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all MoonBit checks
+        env:
+          TEST_RESULT: ${{ needs.moonbit-tests.result }}
+          EXPORT_RESULT: ${{ needs.moonbit-export-check.result }}
+        run: |
+          if [[ "$TEST_RESULT" != "success" || "$EXPORT_RESULT" != "success" ]]; then
+            echo "MoonBit tests: $TEST_RESULT; export check: $EXPORT_RESULT"
+            exit 1
+          fi
 
   lean-export:
     name: Lean exports up to date
